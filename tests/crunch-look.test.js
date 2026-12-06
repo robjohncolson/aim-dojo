@@ -54,7 +54,8 @@ test("device budgets permit a lower next-session grid independently of the autho
   assert.deepEqual(dpr(true, false, true, 2, false, 'full'), [.5, .5]);
   assert.deepEqual(dpr(true, false, true, .3), [.3, .3]);
   assert.deepEqual(dpr(false, false, true, 2), [1.5, .9]);
-  assert.deepEqual(dpr(false, true, true, 2, true), [1, .6]);
+  // Weak hardware on auto is potato, so the grid stays at the N64 cap when the look is smooth.
+  assert.deepEqual(dpr(false, true, true, 2, true), [.5, .35]);
   assert.deepEqual(dpr(false, true, true, 2, true, 'full'), [1.25, .8]);
 });
 

@@ -10338,7 +10338,7 @@ function refreshDeviceSettings(){
 const performanceSelect=gid('performanceSelect'), renderFpsSelect=gid('renderFpsSelect');
 if(performanceSelect) performanceSelect.addEventListener('change',()=>{
   const value=performanceSelect.value;
-  if(!['auto','lean','full'].includes(value)) return;
+  if(!['auto','potato','lean','full'].includes(value)) return;
   try{localStorage.setItem('aimdojo.performance',value);}catch(e){}
   const url=new URL(location.href); url.searchParams.set('performance',value);
   location.replace(url.href);   // texture residency and the initial pixel grid are chosen at boot

@@ -14,11 +14,17 @@
   // Hints select a conservative starting budget; frame evidence can lower it at pause.
   function resolve(options = {}) {
     const params = new URLSearchParams(options.search || '');
-    const mode = choice(params.get('performance'), ['auto', 'lean', 'full'],
-      choice(options.preference, ['auto', 'lean', 'full'], 'auto'));
+    const modes = ['auto', 'potato', 'lean', 'full'];
+    const requested = choice(params.get('performance'), modes,
+      choice(options.preference, modes, 'auto'));
     const smallDevice = options.weak || (options.memory > 0 && options.memory <= 4) ||
       (options.cores > 0 && options.cores <= 4) || options.saveData;
-    const constrained = mode === 'lean' || (mode === 'auto' && (options.mobile || smallDevice));
+    // Potato is the N64 preset. Auto takes it for a weak GPU, or when cores and
+    // memory are both at the small-device floor. Either one alone stays lean.
+    const potatoAuto = requested === 'auto' && (!!options.weak ||
+      (options.cores > 0 && options.cores <= 4 && options.memory > 0 && options.memory <= 4));
+    const mode = potatoAuto ? 'potato' : requested;
+    const constrained = mode === 'potato' || mode === 'lean' || (mode === 'auto' && (options.mobile || smallDevice));
     const lean = mode === 'lean' || (mode === 'auto' && !!smallDevice);
     const frameChoice = choice(params.get('renderfps'), ['60', 'native'],
       choice(options.framePreference, ['60', 'native'], constrained ? '60' : 'native'));
@@ -26,6 +32,7 @@
       mode, constrained: !!constrained, lean,
       textureTier: constrained ? 'compact' : 'full',
       renderFps: frameChoice === '60' ? 60 : 0,
+      bakedAudio: mode === 'potato' || lean,
       // Spatialization remains an explicit listening experiment; no music is removed.
       panningModel: params.get('panning') === 'equalpower' ? 'equalpower' : 'HRTF',
     });
@@ -34,6 +41,12 @@
   function dprBounds(options) {
     const { low, mobile, budget } = options;
     const device = Math.max(0.1, Number(options.deviceDpr) || 1);
+    if (budget.mode === 'potato') {
+      const max = Math.min(device, 0.5);
+      const min = Math.min(max, 0.35);
+      const start = Math.max(min, Math.min(max, 0.4));
+      return Object.freeze({ min, max, start });
+    }
     const max = Math.min(device, low ? 0.5 : budget.constrained ? 1 : mobile ? 1.25 : 1.5);
     const min = Math.min(max, low ? (budget.mode === 'full' ? 0.5 : 0.35) : budget.constrained ? 0.6 : mobile ? 0.8 : 0.9);
     const start = budget.lean ? Math.max(min, Math.min(max, low ? 0.4 : 0.8)) : max;

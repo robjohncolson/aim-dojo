@@ -19,6 +19,37 @@ test('phones and modest hardware get bounded resources without changing the art 
   }
 });
 
+test('potato is the N64 preset and auto selects it only for a weak or small-and-slow machine',()=>{
+  const potato=budget.resolve({search:'?performance=potato',cores:16,memory:8});
+  assert.equal(potato.mode,'potato');
+  assert.equal(potato.lean,false);
+  assert.equal(potato.textureTier,'compact');
+  assert.equal(potato.renderFps,60);
+  assert.equal(potato.panningModel,'HRTF');
+  assert.equal(potato.bakedAudio,true);
+  const grid=budget.dprBounds({low:false,mobile:false,budget:potato,deviceDpr:3});
+  assert.equal(grid.max,0.5); assert.equal(grid.min,0.35); assert.equal(grid.start,0.4);
+  assert.equal(budget.resolve({weak:true}).mode,'potato');
+  assert.equal(budget.resolve({cores:4,memory:4}).mode,'potato');
+  const coresOnly=budget.resolve({cores:4});
+  assert.equal(coresOnly.mode,'auto'); assert.equal(coresOnly.lean,true); assert.notEqual(coresOnly.mode,'potato');
+  const memoryOnly=budget.resolve({memory:4});
+  assert.equal(memoryOnly.mode,'auto'); assert.equal(memoryOnly.lean,true);
+  assert.equal(budget.resolve({mobile:true}).mode,'auto');
+  assert.equal(budget.resolve({saveData:true}).mode,'auto');
+  const explicitLean=budget.resolve({weak:true,preference:'lean'});
+  assert.equal(explicitLean.mode,'lean'); assert.equal(explicitLean.bakedAudio,true);
+  const explicitFull=budget.resolve({weak:true,cores:4,memory:4,search:'?performance=full'});
+  assert.equal(explicitFull.mode,'full'); assert.equal(explicitFull.bakedAudio,false); assert.equal(explicitFull.textureTier,'full');
+  const strong=budget.resolve({cores:16,memory:8});
+  assert.equal(strong.mode,'auto'); assert.equal(strong.bakedAudio,false); assert.equal(strong.textureTier,'full');
+  assert.equal(budget.resolve({preference:'potato',cores:16,memory:8}).mode,'potato');
+  assert.equal(budget.resolve({search:'?performance=potato&panning=equalpower'}).panningModel,'equalpower');
+  assert.match(html,/<option value="potato">Potato \(N64\)<\/option>/);
+  assert.match(main,/\['auto','potato','lean','full'\]/);
+  assert.match(main,/LOW && DEVICE_BUDGET\.mode!=='potato' && \(CFG\.skyMaps\.signArtLowMode\|\|'off'\)!=='always'/);
+});
+
 test('explicit overrides and saved settings have predictable independent precedence',()=>{
   const full=budget.resolve({mobile:true,weak:true,preference:'lean',search:'?performance=full&renderfps=60'});
   assert.equal(full.mode,'full'); assert.equal(full.textureTier,'full'); assert.equal(full.renderFps,60);
