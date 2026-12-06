@@ -5,8 +5,9 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const recordsUi = fs.readFileSync(path.join(ROOT, "dojo-records-ui.js"), "utf8");
 const main = fs.readFileSync(path.join(ROOT, "aim-dojo-main.js"), "utf8");
-const sourceText = `${html}\n${main}`;
+const sourceText = `${html}\n${recordsUi}\n${main}`;
 
 function sourceFor(name) {
   const token = String(name || "");
@@ -18,4 +19,4 @@ function sourceFor(name) {
   throw new Error(`source token not found: ${token}`);
 }
 
-module.exports = { ROOT, html, main, sourceText, sourceFor };
+module.exports = { ROOT, html, recordsUi, main, sourceText, sourceFor };

@@ -7,7 +7,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
-const { html: indexHtml, main, sourceText: html, sourceFor } = require("./source.js");
+const { html: indexHtml, recordsUi, main, sourceText: html, sourceFor } = require("./source.js");
 const wave8ArchFixture = JSON.parse(fs.readFileSync(path.join(__dirname, "moonline-wave8-arch-shaders.fixture.json"), "utf8"));
 
 function emitRoadArchShaders({ nave, low }) {
@@ -630,9 +630,10 @@ test("Today's sky brief is a chart-gated pause block with private copy controls"
   // Essay reader stays a separate control above the data export
   assert.ok(pauseBlock[0].indexOf('id="transitEssayBlock"') < pauseBlock[0].indexOf('id="skyBriefBlock"'));
 
-  const shareBlock = html.match(/<div id="shareOverlay"[\s\S]*?<\/div>\s*<script>/);
-  assert.ok(shareBlock);
-  assert.doesNotMatch(shareBlock[0], /skyBrief|CHART \+ TRANSITS|COPY DATA/i);
+  assert.doesNotMatch(indexHtml, /id="shareOverlay"|id="recordsWrap"/, "records and share stay out of the boot document");
+  assert.match(recordsUi, /id="shareOverlay"/);
+  assert.match(recordsUi, /id="recordsWrap"/);
+  assert.doesNotMatch(recordsUi, /skyBrief|CHART \+ TRANSITS|COPY DATA/i);
 });
 
 test("HELP tab explains dojo, temple, and chart keys in context", () => {
