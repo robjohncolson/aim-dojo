@@ -377,6 +377,7 @@ const _framePref=(()=>{ try{return localStorage.getItem('aimdojo.renderFps');}ca
 const DEVICE_BUDGET=DEVICE_BUDGET_API.resolve({search:location.search,preference:_budgetPref,framePreference:_framePref,mobile:MOBILE,weak:WEAK,cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,saveData:!!(navigator.connection&&navigator.connection.saveData)});
 const PIANO_PANNING=DEVICE_BUDGET.panningModel;
 const N64_TIER=DEVICE_BUDGET.lean||DEVICE_BUDGET.mode==='potato';   // Parcel 2A: quarter-res reflection and baked point glow. potato is added in Parcel 5; desktop auto stays on the full shaders.
+if(DEVICE_BUDGET.mode==='potato' && canvas){ try{ canvas.style.imageRendering='pixelated'; }catch(e){} }   // LOW already sets the nearest-neighbor upscale above, before this budget exists. Potato joins it when Parcel 5 adds the mode.
 let renderFps=DEVICE_BUDGET.renderFps, renderFrameDue=true;
 const renderGate=DEVICE_BUDGET_API.createRenderGate(renderFps);
 /* ========================= SKY MODE (personal planetarium — SPEC_PERSONAL_PLANETARIUM.md, Parcel B) =========================
@@ -460,7 +461,7 @@ let renderDpr = DPR_BOUNDS.start;
 const renderQuality=DEVICE_BUDGET_API.createQualityMonitor(DPR_BOUNDS);
 let viewW=innerWidth, viewH=innerHeight, viewCX=viewW/2, viewCY=viewH/2;
 function syncViewport(){ viewW=innerWidth; viewH=innerHeight; viewCX=viewW/2; viewCY=viewH/2; }
-const renderer = new THREE.WebGLRenderer({canvas, antialias:!MOBILE && !LOW, powerPreference:'high-performance'});   // LOW: MSAA OFF — it costs 20-40% of frame time on weak iGPUs and fights the wanted crunchy edges
+const renderer = new THREE.WebGLRenderer({canvas, antialias:!MOBILE && !LOW && DEVICE_BUDGET.mode!=='potato', powerPreference:'high-performance'});   // LOW and potato: MSAA OFF — it costs 20-40% of frame time on weak iGPUs and fights the wanted crunchy edges
 renderer.setPixelRatio(renderDpr);
 renderer.setSize(viewW, viewH);
 const scene = new THREE.Scene();
@@ -2602,6 +2603,7 @@ function buildStars(){
   starGeo.setAttribute('aPhase', new THREE.BufferAttribute(phase,1));
   starGeo.setAttribute('aRate', new THREE.BufferAttribute(rate,1));
   const mat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,fog:false,
+    ...(N64_TIER?{precision:'mediump'}:{}),   // glow points only. Road geometry stays highp: mediump at an 800 m ribbon is about a metre of error.
     uniforms:{uTime:{value:0},uOpacity:{value:1},uSize:{value:4.4}},
     vertexShader:[
       'attribute vec3 color; attribute float aPhase,aRate; uniform float uTime,uSize; varying vec3 vColor;',
@@ -2639,15 +2641,16 @@ moon.scale.set(MOON_SCALE,MOON_SCALE,1); moon.position.copy(sunU).multiplyScalar
 /* ---- gradient sky dome: deeper overhead, lighter at the horizon (a paraboloid-ish backdrop) ---- */
 const CLOUD_OCTAVES = LOW ? 1 : (MOBILE ? 2 : 3);   // LOW: 1 octave = ~3× fewer per-pixel sin() over the full-screen sky dome; still reads as drifting cloud banding (very PS1)
 const skyDomeMat=new THREE.ShaderMaterial({ side:THREE.BackSide, depthWrite:false, depthTest:false, fog:false,
+  ...(N64_TIER?{precision:'mediump'}:{}),   // color and haze mix at mediump. The cloud hash stays highp below so the noise does not band.
   uniforms:{ uHor:{value:new THREE.Color(0x0e1626)}, uZen:{value:new THREE.Color(0x010109)}, uHaze:{value:new THREE.Color(0xbcd8f0)},
              uCloudCol:{value:new THREE.Color(0xffffff)}, uTime:{value:0}, uCloud:{value:0}, uWind:{value:new THREE.Vector2(0.006,0.004)},
              uTemple:{value:0}, uHazeAmt:{value:1} },   // uHazeAmt: THE VOID (wave 8, parcel T) fades the horizon HAZE BAND out with the dissolve — a bright band at the horizon claims there is a ground under it. 1 = the room's shipped haze, and the shader multiplies by exactly 1.0 with moonline.on:false, so wave-7 pixels are bit-identical. Sky Temple: open the full sphere — nadir becomes deep sky, not a flat black void under the dissolved floor
   vertexShader:'varying vec3 vDir; void main(){ vDir=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
   fragmentShader:[
     'uniform vec3 uHor,uZen,uHaze,uCloudCol; uniform float uTime,uCloud,uTemple,uHazeAmt; uniform vec2 uWind; varying vec3 vDir;',
-    'float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }',
-    'float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); float a=hash(i),b=hash(i+vec2(1.0,0.0)),c=hash(i+vec2(0.0,1.0)),d=hash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }',
-    'float fbm(vec2 p){ float v=0.0,a=0.5; for(int k=0;k<'+CLOUD_OCTAVES+';k++){ v+=a*vnoise(p); p=p*2.0+11.3; a*=0.5; } return v; }',
+    (N64_TIER?'highp float hash(highp vec2 p){ return fract(sin(dot(p,highp vec2(127.1,311.7)))*43758.5453); }':'float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }'),
+    (N64_TIER?'highp float vnoise(highp vec2 p){ highp vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); highp float a=hash(i),b=hash(i+highp vec2(1.0,0.0)),c=hash(i+highp vec2(0.0,1.0)),d=hash(i+highp vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }':'float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); float a=hash(i),b=hash(i+vec2(1.0,0.0)),c=hash(i+vec2(0.0,1.0)),d=hash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }'),
+    (N64_TIER?'highp float fbm(highp vec2 p){ highp float v=0.0,a=0.5; for(int k=0;k<'+CLOUD_OCTAVES+';k++){ v+=a*vnoise(p); p=p*2.0+11.3; a*=0.5; } return v; }':'float fbm(vec2 p){ float v=0.0,a=0.5; for(int k=0;k<'+CLOUD_OCTAVES+';k++){ v+=a*vnoise(p); p=p*2.0+11.3; a*=0.5; } return v; }'),
     'void main(){ float el=vDir.y; float elUp=pow(clamp(el,0.0,1.0),0.30); float elDn=pow(clamp(-el,0.0,1.0),0.30);',
     '  float elev=mix(elUp, max(elUp,elDn), clamp(uTemple,0.0,1.0));',   // dojo: only sky above; temple: nadir mirrors zenith so looking down is still sky
     '  vec3 c=mix(uHor,uZen,elev); c=mix(c,uHaze,exp(-abs(el)/'+(GLOW?'0.085':'0.05')+')*'+(GLOW?'0.62':'0.55')+'*uHazeAmt);',   // GLOW: taller/stronger horizon haze band (the milky mist the key art has)
@@ -2974,7 +2977,7 @@ function loadSkyTexture(url, onReady, onError){
   }catch(e){ try{ console.warn('[temple-orbs] texture loader threw:', resolved, e); }catch(_e){} if(onError) try{ onError(); }catch(_e2){} return null; }
   return tex;
 }
-const _skyMapOpts={ low:LOW, mobile:MOBILE, textureTier:DEVICE_BUDGET.textureTier };
+const _skyMapOpts={ low:LOW, mobile:MOBILE, textureTier:N64_TIER?'compact':DEVICE_BUDGET.textureTier };   // lean and potato always take the 512 maps. Full desktop keeps today's tier.
 /* --- inner milky-way sky shell (child of skySphere → co-rotates with stars/sticks) --- */
 let milkyShell=null, _milkyReady=false;
 function ensureMilkyShell(){
@@ -3005,7 +3008,7 @@ function ensureMilkyShell(){
   milkyShell.visible=false; if(!LOW) milkyShell.layers.enable(1);   // reflection layer (skipped under LOW, matching dome/stars)
   skySphere.add(milkyShell);
   const configured=CFG.skyMaps.milkyPath;
-  const path=configured && configured!==SKY_MAPS.MILKY_PATH ? configured : SKY_MAPS.milkyPath(_skyMapOpts);
+  const path=(!N64_TIER && configured && configured!==SKY_MAPS.MILKY_PATH) ? configured : SKY_MAPS.milkyPath(_skyMapOpts);
   loadSkyTexture(path, t=>{ if(milkyShell){ mat.map=t; mat.needsUpdate=true; _milkyReady=true; } });
   return milkyShell;
 }
@@ -3109,7 +3112,7 @@ function showTempleGlobe(bodyId){
   if(!SKY_MAPS || !CFG.skyMaps || CFG.skyMaps.enabled===false || CFG.skyMaps.globeEnabled===false){ hideTempleGlobe(); return; }
   if(!templeActive){ hideTempleGlobe(); return; }
   const id=String(bodyId==null?'':bodyId).trim().toLowerCase();
-  const url=SKY_MAPS.mapForBody(id, { venusMap:CFG.skyMaps.venusMap, textureTier:DEVICE_BUDGET.textureTier });
+  const url=SKY_MAPS.mapForBody(id, { venusMap:CFG.skyMaps.venusMap, textureTier:_skyMapOpts.textureTier });
   if(!url){ hideTempleGlobe(); return; }   // nodes / unknown → glyph + HUD only
   ensureGlobeRig(); if(!globeRoot||!planetMat||!planetMesh) return;
   if(!templeGlobeAnchorLocal(id)){ hideTempleGlobe(); return; }   // need a sky anchor
