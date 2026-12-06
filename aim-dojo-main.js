@@ -11362,10 +11362,13 @@ function updateRemotes(dt){
     if(r.el._name!==name){ r.el.setAttribute('data-name', name); r.el._name=name; }
   }
 }
-(function(){ const ni=gid('nameInput'); if(!ni) return;                      // persist the player name as it's typed
+(function(){ const ni=gid('nameInput'); bindDojoNameInput(); })();
+function bindDojoNameInput(){
+  const ni=gid('nameInput'); if(!ni || ni._dojoBound) return;
+  ni._dojoBound=1;
   try{ ni.value=localStorage.getItem('aimdojo.name')||''; }catch(e){}
   ni.addEventListener('input', ()=>{ const v=ni.value.slice(0,24); _playerName=v.trim() || ('Guest-'+clientId().slice(-4)); try{ localStorage.setItem('aimdojo.name', v); }catch(e){} queueCloudPrefs({display_name:_playerName.slice(0,24)}); });
-})();
+}
 /* ===== DOJO RECORDS — global free-play leaderboard (THE DOJO PIVOT). Multi-metric, tabbed; submits session bests on free-play run end. ===== */
 // BOARD_GEN: bump when the global board is wiped / schema meaning changes. On mismatch we drop local board caches so the app doesn't look "stale" after a Supabase truncate.
 const BOARD_GEN=3;
@@ -11501,33 +11504,44 @@ function renderDojoBoard(rows, sort, hasRuntimeCol){
     +'<span class="dr">'+(i+1)+'</span><span class="dn">'+esc(r.name||'?')+'</span>'
     +_dcell(r.peak_bpm,'peak_bpm',sort,false)+'<span class="dc'+(sort==='runtime'?' on':'')+'">'+(r.runtime>0?fmtTime(r.runtime):'—')+'</span>'+'</div>').join('')+note;
 }
-(function(){ const tabs=gid('dojoTabs'); if(!tabs) return;       // metric sort tabs
+function bindDojoTabs(){
+  const tabs=gid('dojoTabs'); if(!tabs || tabs._dojoBound) return;
+  tabs._dojoBound=1;
   function paint(){ tabs.querySelectorAll('.dt').forEach(t=>t.classList.toggle('on', t.dataset.sort===dojoSort)); }
   tabs.addEventListener('click', e=>{ const t=e.target.closest('.dt'); if(!t) return; const s=t.dataset.sort; if(!_DOJO_SORTS[s]||s===dojoSort) return;
     dojoSort=s; try{ localStorage.setItem('aimdojo.dojosort', s); }catch(_e){} queueCloudPrefs({dojo_sort:s}); paint(); loadDojoBoard(); });
   paint();
-})();
+}
 /* ---- collapsible 🥋 RECORDS section on the card (dojo board + name input live inside; closed by default) ---- */
-const recordsWrap=gid('recordsWrap'), recordsBtn=gid('recordsBtn');
+const recordsBtn=gid('recordsBtn');
 let recordsOpen=false, _namePrompted=false;
 function openRecords(){
-  if(!recordsWrap || recordsOpen) return; recordsOpen=true; recordsWrap.style.display='block';
-  renderDojoBests(); loadDojoBoard();
+  if(typeof netEnabled==='function' && !netEnabled()) return Promise.resolve(null);
+  const show=()=>{
+    const recordsWrap=gid('recordsWrap');
+    if(!recordsWrap || recordsOpen) return;
+    recordsOpen=true; recordsWrap.style.display='block';
+    renderDojoBests(); loadDojoBoard();
+  };
+  if(gid('recordsWrap')){ show(); return Promise.resolve(true); }
+  return ensureDojoRecordsUi().then(show);
 }
-function closeRecords(){ if(!recordsWrap) return; recordsOpen=false; recordsWrap.style.display='none'; }
+function closeRecords(){ const recordsWrap=gid('recordsWrap'); if(!recordsWrap) return; recordsOpen=false; recordsWrap.style.display='none'; }
 if(recordsBtn) recordsBtn.addEventListener('click', ()=>{ recordsOpen ? closeRecords() : openRecords(); });
-(function(){ const b=gid('clearLocalBests'); if(!b) return;
+function bindClearLocalBests(){
+  const b=gid('clearLocalBests'); if(!b || b._dojoBound) return;
+  b._dojoBound=1;
   b.addEventListener('click', ()=>{
     clearLocalDojoCaches();
     try{ localStorage.setItem('aimdojo.boardGen', String(BOARD_GEN)); }catch(e){}
     renderDojoBests(); loadDojoBoard();
     try{ showGhostToast(T('localCleared','local bests cleared')); }catch(e){}
   });
-})();
+}
 function promptNameOnFirstRecord(){   // a personal record landed but no name is saved → open the records section once and point at the name field
   if(_namePrompted) return; let nm=''; try{ nm=(localStorage.getItem('aimdojo.name')||'').trim(); }catch(e){}
-  if(nm) return; _namePrompted=true; openRecords();
-  const ni=gid('nameInput'); if(ni){ setTimeout(()=>{ try{ ni.focus(); }catch(e){} }, 60); }
+  if(nm) return; _namePrompted=true;
+  openRecords().then(()=>{ const ni=gid('nameInput'); if(ni){ setTimeout(()=>{ try{ ni.focus(); }catch(e){} }, 60); } });
 }
 function fmtTime(s){ s=Math.max(0,Math.round(s)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }   // seconds → m:ss (records = length of time)
 function showModePick(show){
@@ -11590,11 +11604,24 @@ gid('muteBtn').addEventListener('click',()=>{ soundOn=!soundOn; try{ localStorag
 
 /* ========================= SHARE MODAL ========================= */
 function shareLinkUrl(){ return (location.protocol==='file:') ? location.href : (location.origin+location.pathname); }   // ONE link authority (hoisted for parcel B): origin+path only — query, hash and any identity are deliberately stripped; only a local file keeps its full href
-(function(){
-  const shareOverlay=gid('shareOverlay'), shareBtn=gid('shareBtn'), shareClose=gid('shareClose');
+let _dojoUiPromise=null;
+function ensureDojoRecordsUi(){
+  if(typeof netEnabled==='function' && !netEnabled()) return Promise.resolve(null);
+  if(window.AimDojoRecords && gid('recordsWrap') && gid('shareOverlay')) return Promise.resolve(window.AimDojoRecords);
+  if(_dojoUiPromise) return _dojoUiPromise;
+  const deps={ netEnabled:function(){ return typeof netEnabled!=='function' || netEnabled(); }, bindName:bindDojoNameInput, bindTabs:bindDojoTabs, bindClear:bindClearLocalBests, bindShare:bindShareModal };
+  _dojoUiPromise=loadScriptOnce('dojo-records-ui.js').then(()=>{
+    if(!window.AimDojoRecords || typeof window.AimDojoRecords.mount!=='function') return null;
+    return window.AimDojoRecords.mount(deps);
+  }).catch(()=>{ _dojoUiPromise=null; return null; });
+  return _dojoUiPromise;
+}
+function bindShareModal(){
+  const shareOverlay=gid('shareOverlay'), shareClose=gid('shareClose');
   const copyBtn=gid('copyBtn'), shareUrlInput=gid('shareUrl'), copyMsg=gid('copyMsg'), qrBox=gid('qrcode');
+  if(!shareOverlay || !shareClose || !copyBtn || !shareUrlInput || !copyMsg || !qrBox || shareOverlay._shareBound) return;
+  shareOverlay._shareBound=1;
   const QR_JS='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
-  if(!shareOverlay || !shareBtn) return;
   function fallbackQR(url){
     const img=document.createElement('img');                 // fallback if the QR lib didn't load
     img.alt=TF('qrAlt','QR code for {url}',{url:url});
@@ -11610,9 +11637,8 @@ function shareLinkUrl(){ return (location.protocol==='file:') ? location.href : 
     loadScriptOnce(QR_JS).then(()=>{ if(shareOverlay.classList.contains('hidden')) return; qrBox.innerHTML=''; if(!drawQR(url)) fallbackQR(url); })
       .catch(()=>{ qrBox.innerHTML=''; fallbackQR(url); });
   }
-  function openShare(){ buildQR(); copyMsg.textContent=''; shareOverlay.classList.remove('hidden'); }
   function closeShare(){ shareOverlay.classList.add('hidden'); }
-  shareBtn.addEventListener('click', openShare);
+  shareOverlay._open=function(){ buildQR(); copyMsg.textContent=''; shareOverlay.classList.remove('hidden'); };
   shareClose.addEventListener('click', closeShare);
   shareOverlay.addEventListener('click', e=>{ if(e.target===shareOverlay) closeShare(); });
   document.addEventListener('keydown', e=>{ if(e.key==='Escape' && !shareOverlay.classList.contains('hidden')) closeShare(); });
@@ -11624,6 +11650,17 @@ function shareLinkUrl(){ return (location.protocol==='file:') ? location.href : 
       catch(_){ copyMsg.textContent=TF('copyManual','PRESS {keys} TO COPY',{keys:'⌘/CTRL+C'}); shareUrlInput.focus(); shareUrlInput.select(); }
     }
   });
+}
+function openShare(){
+  if(typeof netEnabled==='function' && !netEnabled()) return;
+  const go=()=>{ bindShareModal(); const shareOverlay=gid('shareOverlay'); if(shareOverlay && shareOverlay._open) shareOverlay._open(); };
+  if(gid('shareOverlay')) go();
+  else ensureDojoRecordsUi().then(go);
+}
+(function(){
+  const shareBtn=gid('shareBtn');
+  if(!shareBtn) return;
+  shareBtn.addEventListener('click', openShare);
 })();
 
 renderPrimary(false,false);

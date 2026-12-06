@@ -30,6 +30,7 @@ jobs:
           node --check sky-temple.js
           node --check sky-maps.js
           node --check save-my-sky.js
+          node --check dojo-records-ui.js
       - name: Inline-JS mirrors are fresh (an index.html edit without regenerated mirrors fails here)
         run: |
           node tools/extract-inline.mjs

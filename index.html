@@ -703,19 +703,7 @@ body.overlay-paused #pauseStats{order:0}
     <button class="primary" id="beginBtn" style="display:none"><span aria-hidden="true">▶</span> <span id="beginLabel">RESUME</span></button>
     <div class="dualcols"><button class="ghost" id="recordsBtn"><span aria-hidden="true">✦</span> <span id="recordsLabel">RECORDS</span></button><button class="ghost" id="shareBtn"><span aria-hidden="true">⧉</span> <span id="shareLabel">SHARE</span></button><button class="ghost" id="nightCardBtn" style="display:none"><span aria-hidden="true">✦</span> <span id="nightCardLabel">NIGHT CARD</span></button></div>
 
-    <div id="recordsWrap" style="display:none;margin-top:16px">
-      <div id="dojoBox" class="boardbox">
-        <div class="histhead"><span><span aria-hidden="true">✦</span> <span id="recordsHeader">CHORUS RECORDS</span></span><span class="histsub"><input id="nameInput" maxlength="20" placeholder="your name" autocomplete="off" spellcheck="false"></span></div>
-        <div id="dojoTabs" class="dojo-tabs">
-          <span class="dt" data-sort="peak_bpm">BPM</span><span class="dt" data-sort="runtime">TIME</span>
-        </div>
-        <div id="dojoBests" class="histsub" style="margin:0 0 3px;text-align:left;white-space:normal"></div>
-        <div id="dojoList" class="boardlist"><div class="board-empty" id="boardLoading">loading…</div></div>
-        <button type="button" class="ghost" id="clearLocalBests" style="width:100%;margin-top:8px;font-size:10px;letter-spacing:.1em;padding:8px"><span aria-hidden="true">↺</span> <span id="clearLocalLabel">CLEAR MY LOCAL BESTS</span></button>
-      </div>
-    </div>
-
-    <!-- NIGHT CARDS: tonight's artifact, drawn on demand. Shown only while a summary from TODAY exists (the button above is display:none until then), and never a surface of its own. -->
+    <!-- NIGHT CARDS: tonight's artifact, drawn on demand. Shown only while a summary from TODAY exists (the button above is display:none until then), and never a surface of its own. Records and the share card are inserted by dojo-records-ui.js the first time either button is opened. -->
     <div id="nightCardWrap" style="display:none;margin-top:12px">
       <div class="boardbox">
         <canvas id="nightCardCv" width="720" height="1080" role="img" aria-label="Tonight's night card"></canvas>
@@ -739,21 +727,6 @@ body.overlay-paused #pauseStats{order:0}
     <footer class="transit-essay-epistemic" id="transitEssayReaderEpistemic">Symbolic study notes, not predictions.</footer>
     <div class="transit-essay-actions"><button type="button" class="ghost" id="transitEssayReaderClose"><span aria-hidden="true">←</span> <span id="transitEssayReaderCloseLabel">BACK TO PAUSE</span></button></div>
   </article>
-</div>
-
-<div id="shareOverlay" class="hidden">
-  <div class="card share-card">
-    <p class="eyebrow" id="shareEyebrow">SHARE&nbsp;·&nbsp;RUNS&nbsp;IN&nbsp;ANY&nbsp;BROWSER</p>
-    <h1 id="shareTitle">SHARE THE <span class="acc">NIGHT</span></h1>
-    <p class="lede" id="shareLede">Send this link to anyone — the night opens instantly in the browser, nothing to install. <b>Scan the code</b> or <b>copy the link</b>.</p>
-    <div class="qr" id="qrcode" aria-label="QR code linking to this page"></div>
-    <div class="share-url">
-      <input id="shareUrl" type="text" readonly aria-label="Shareable link">
-      <button class="ghost" id="copyBtn">COPY</button>
-    </div>
-    <div class="copy-msg" id="copyMsg" role="status" aria-live="polite"></div>
-    <div class="dualcols"><button class="ghost" id="shareClose"><span aria-hidden="true">←</span> <span id="backLabel">BACK</span></button></div>
-  </div>
 </div>
 
 <script>
