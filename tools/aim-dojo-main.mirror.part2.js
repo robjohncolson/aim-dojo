@@ -1597,6 +1597,17 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
 function buildRoadArches(){
   if(!ML_NAVE){
   /* THE RAIL-SPLIT ARCHES, THE MERCY RING AND THE REFLECTIONS — ONE indexed mesh, ONE draw call, built ONCE (SPEC §4).
@@ -3578,6 +3589,7 @@ function announceSkyDay(pack){
 }
 function flushSkyDayAnnounce(){ if(_skyDayPending && !state.running) announceSkyDay(_skyDayPending); }   // the parked announcement, spoken at the next menu/pause surface — a no-op on every card that had nothing waiting, and (1.2) a no-op for the whole life of a deal.on:false build, which never parks anything
 async function loadSkyDay(){
+  if(typeof netEnabled==='function' && !netEnabled()) return null;
   if(SKY_MODE==='decorative') return null;
   const C=CFG.skyDay, ctl=(typeof AbortController!=='undefined')?new AbortController():null;
   const to=setTimeout(()=>{ if(ctl) ctl.abort(); },Math.max(1000,+C.timeoutMs||8000));

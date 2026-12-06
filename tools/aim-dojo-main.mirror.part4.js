@@ -6816,6 +6816,18 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
 function senseiWeightLive(){ return _senseiWeak>=0 && _tideCycle>=0 && _tideCycle<(CFG.sensei.weightSwells|0); }   // the OPENING swells only, counted by the tide's own cycle latch (no second clock). With TIDES off _tideCycle rests at -1 forever: there are no swells to ride, so the drill simply never applies
 function senseiPickK(u, okK){
   // The bias, and the whole of it: the SAME uniform number the unweighted pick used, walked across a weighted CDF
@@ -8690,7 +8702,7 @@ function updateFlock(dt){
    Revival path for lanes, gifts and returning stars: git ad8a9a9 and SPEC_THE_VISITOR / SPEC_THE_GIFT / SPEC_THE_INVITATION. */
 const GH_RECORD=!!CFG.ghostRecord;
 const GH_FAST_TRIM=CFG.ghostTrimFast!==0;
-const GH_SHARE=!!CFG.ghostShare;                                          // raw boolean first: false means no token, relay call or visitor/mail allocation
+const GH_SHARE=!!CFG.ghostShare && (typeof netEnabled!=='function' || netEnabled());   // raw boolean first: false means no token, relay call or visitor/mail allocation
 const GH_STORE_KEY='aimdojo.ghost', GH_VERSION=1;
 const GH_WORTHY_ARRIVALS=8, GH_WORTHY_DUR=45;
 const GH_CAP_BPM=200, GH_CAP_TARGETS=1200, GH_CAP_TAPS=2400, GH_CAP_FIRES=1200, GH_CAP_MAIL=64, GH_MAX_BYTES=100000;
