@@ -497,7 +497,7 @@ test("observer location controls sit under SKY MOTION inside the SKY panel", () 
   assert.match(lon[0], /max="180"/i);
   assert.doesNotMatch(locationBlock[0], /\sname=/i, "native form serialization cannot leak coordinates");
 
-  assert.match(html, /<script src="observer-location\.js"><\/script>[\s\S]*?<script src="local-sky\.js"><\/script>/);
+  assert.match(html, /<script defer src="observer-location\.js"><\/script>[\s\S]*?<script defer src="local-sky\.js"><\/script>/);
 });
 
 test("observer acquisition is one-shot, fail-soft, and manual-safe", () => {

@@ -42,7 +42,7 @@ test("Sky Temple config and fixed investigation shell stay opt-in and data-first
     /ritualSpeech\s*:\s*false/,
   ]) assert.match(cfg[0], contract);
 
-  assert.match(html, /<script src="sky-temple\.js"><\/script>/);
+  assert.match(html, /<script defer src="sky-temple\.js"><\/script>/);
   assert.match(html, /const SKY_TEMPLE_DATA\s*=\s*window\.AimDojoSkyTemple\s*\|\|\s*null/);
 
   const panel = html.match(/<aside id="skyTemplePanel"[\s\S]*?<\/aside>/);
