@@ -2641,16 +2641,16 @@ moon.scale.set(MOON_SCALE,MOON_SCALE,1); moon.position.copy(sunU).multiplyScalar
 /* ---- gradient sky dome: deeper overhead, lighter at the horizon (a paraboloid-ish backdrop) ---- */
 const CLOUD_OCTAVES = LOW ? 1 : (MOBILE ? 2 : 3);   // LOW: 1 octave = ~3× fewer per-pixel sin() over the full-screen sky dome; still reads as drifting cloud banding (very PS1)
 const skyDomeMat=new THREE.ShaderMaterial({ side:THREE.BackSide, depthWrite:false, depthTest:false, fog:false,
-  ...(N64_TIER?{precision:'mediump'}:{}),   // color and haze mix at mediump. The cloud hash stays highp below so the noise does not band.
+  ...(N64_TIER?{precision:'mediump'}:{}),   // color and haze mix at mediump. ANGLE rejects the word highp under Three's WebGL2 preamble, so the hash uses the same source as the full tier.
   uniforms:{ uHor:{value:new THREE.Color(0x0e1626)}, uZen:{value:new THREE.Color(0x010109)}, uHaze:{value:new THREE.Color(0xbcd8f0)},
              uCloudCol:{value:new THREE.Color(0xffffff)}, uTime:{value:0}, uCloud:{value:0}, uWind:{value:new THREE.Vector2(0.006,0.004)},
              uTemple:{value:0}, uHazeAmt:{value:1} },   // uHazeAmt: THE VOID (wave 8, parcel T) fades the horizon HAZE BAND out with the dissolve — a bright band at the horizon claims there is a ground under it. 1 = the room's shipped haze, and the shader multiplies by exactly 1.0 with moonline.on:false, so wave-7 pixels are bit-identical. Sky Temple: open the full sphere — nadir becomes deep sky, not a flat black void under the dissolved floor
   vertexShader:'varying vec3 vDir; void main(){ vDir=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
   fragmentShader:[
     'uniform vec3 uHor,uZen,uHaze,uCloudCol; uniform float uTime,uCloud,uTemple,uHazeAmt; uniform vec2 uWind; varying vec3 vDir;',
-    (N64_TIER?'highp float hash(highp vec2 p){ return fract(sin(dot(p,highp vec2(127.1,311.7)))*43758.5453); }':'float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }'),
-    (N64_TIER?'highp float vnoise(highp vec2 p){ highp vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); highp float a=hash(i),b=hash(i+highp vec2(1.0,0.0)),c=hash(i+highp vec2(0.0,1.0)),d=hash(i+highp vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }':'float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); float a=hash(i),b=hash(i+vec2(1.0,0.0)),c=hash(i+vec2(0.0,1.0)),d=hash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }'),
-    (N64_TIER?'highp float fbm(highp vec2 p){ highp float v=0.0,a=0.5; for(int k=0;k<'+CLOUD_OCTAVES+';k++){ v+=a*vnoise(p); p=p*2.0+11.3; a*=0.5; } return v; }':'float fbm(vec2 p){ float v=0.0,a=0.5; for(int k=0;k<'+CLOUD_OCTAVES+';k++){ v+=a*vnoise(p); p=p*2.0+11.3; a*=0.5; } return v; }'),
+    'float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }',
+    'float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); float a=hash(i),b=hash(i+vec2(1.0,0.0)),c=hash(i+vec2(0.0,1.0)),d=hash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }',
+    'float fbm(vec2 p){ float v=0.0,a=0.5; for(int k=0;k<'+CLOUD_OCTAVES+';k++){ v+=a*vnoise(p); p=p*2.0+11.3; a*=0.5; } return v; }',
     'void main(){ float el=vDir.y; float elUp=pow(clamp(el,0.0,1.0),0.30); float elDn=pow(clamp(-el,0.0,1.0),0.30);',
     '  float elev=mix(elUp, max(elUp,elDn), clamp(uTemple,0.0,1.0));',   // dojo: only sky above; temple: nadir mirrors zenith so looking down is still sky
     '  vec3 c=mix(uHor,uZen,elev); c=mix(c,uHaze,exp(-abs(el)/'+(GLOW?'0.085':'0.05')+')*'+(GLOW?'0.62':'0.55')+'*uHazeAmt);',   // GLOW: taller/stronger horizon haze band (the milky mist the key art has)
@@ -3272,7 +3272,7 @@ function ensureAllSignArt(){
   if(CFG.skyMaps.signArtAlways===false) return;
   // PERF P5 (SPEC §P5 F1): weak GPUs shed the 13 additive belt planes. Authoritative LOW lever —
   // signArtLowMode 'off' → glyph-only on LOW (default) · 'always' → force the full belt even on LOW.
-  if(LOW && (CFG.skyMaps.signArtLowMode||'off')!=='always') return;
+  if(LOW && DEVICE_BUDGET.mode!=='potato' && (CFG.skyMaps.signArtLowMode||'off')!=='always') return;
   ensureSignArtGroup();
   const ids=SKY_MAPS.SIGN_IDS||SKY_SIGN_IDS;
   for(let i=0;i<ids.length;i++) ensureSignArtSlot(ids[i]);
@@ -10338,7 +10338,7 @@ function refreshDeviceSettings(){
 const performanceSelect=gid('performanceSelect'), renderFpsSelect=gid('renderFpsSelect');
 if(performanceSelect) performanceSelect.addEventListener('change',()=>{
   const value=performanceSelect.value;
-  if(!['auto','lean','full'].includes(value)) return;
+  if(!['auto','potato','lean','full'].includes(value)) return;
   try{localStorage.setItem('aimdojo.performance',value);}catch(e){}
   const url=new URL(location.href); url.searchParams.set('performance',value);
   location.replace(url.href);   // texture residency and the initial pixel grid are chosen at boot
