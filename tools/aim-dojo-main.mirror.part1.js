@@ -377,6 +377,7 @@ const _framePref=(()=>{ try{return localStorage.getItem('aimdojo.renderFps');}ca
 const DEVICE_BUDGET=DEVICE_BUDGET_API.resolve({search:location.search,preference:_budgetPref,framePreference:_framePref,mobile:MOBILE,weak:WEAK,cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,saveData:!!(navigator.connection&&navigator.connection.saveData)});
 const PIANO_PANNING=DEVICE_BUDGET.panningModel;
 const N64_TIER=DEVICE_BUDGET.lean||DEVICE_BUDGET.mode==='potato';   // Parcel 2A: quarter-res reflection and baked point glow. potato is added in Parcel 5; desktop auto stays on the full shaders.
+if(DEVICE_BUDGET.mode==='potato' && canvas){ try{ canvas.style.imageRendering='pixelated'; }catch(e){} }   // LOW already sets the nearest-neighbor upscale above, before this budget exists. Potato joins it when Parcel 5 adds the mode.
 let renderFps=DEVICE_BUDGET.renderFps, renderFrameDue=true;
 const renderGate=DEVICE_BUDGET_API.createRenderGate(renderFps);
 /* ========================= SKY MODE (personal planetarium — SPEC_PERSONAL_PLANETARIUM.md, Parcel B) =========================
@@ -460,7 +461,7 @@ let renderDpr = DPR_BOUNDS.start;
 const renderQuality=DEVICE_BUDGET_API.createQualityMonitor(DPR_BOUNDS);
 let viewW=innerWidth, viewH=innerHeight, viewCX=viewW/2, viewCY=viewH/2;
 function syncViewport(){ viewW=innerWidth; viewH=innerHeight; viewCX=viewW/2; viewCY=viewH/2; }
-const renderer = new THREE.WebGLRenderer({canvas, antialias:!MOBILE && !LOW, powerPreference:'high-performance'});   // LOW: MSAA OFF — it costs 20-40% of frame time on weak iGPUs and fights the wanted crunchy edges
+const renderer = new THREE.WebGLRenderer({canvas, antialias:!MOBILE && !LOW && DEVICE_BUDGET.mode!=='potato', powerPreference:'high-performance'});   // LOW and potato: MSAA OFF — it costs 20-40% of frame time on weak iGPUs and fights the wanted crunchy edges
 renderer.setPixelRatio(renderDpr);
 renderer.setSize(viewW, viewH);
 const scene = new THREE.Scene();
