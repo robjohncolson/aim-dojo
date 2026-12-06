@@ -89,6 +89,7 @@ const CFG = {
   calibSilent:1,   // THE SILENT CALIBRATION (SPEC_THE_INVITATION A): raw flat kill-switch. 0 never reads the accumulator outside the pause-card button; 1 folds a newcomer's measured tap residual into the offset once, wordlessly, at graduation or the first pause
   sensei2:1,   // MOON SENSEI II (SPEC_THE_INVITATION K): raw flat kill-switch. 0 never opens aimdojo.sensei2 and never speaks; 1 lets each post-graduation night dynamic teach itself in one line, once ever
   ghostShare:1,   // raw flat kill-switch: 0 mints no token, allocates no visitors/mail and makes no relay request; 1 keeps up to three validated strangers in memory
+  offline:true,   // Parcel 1 flat kill-switch: default true means zero network by default. ?offline=0 opts back into Supabase/Realtime/Ghost Relay/sky-day/dojo; ?offline=1 forces offline.
   spawnMinDeg:16, spawnMinHiDeg:40,                      // spawn anywhere in the 360° world, but at least this far from your aim (grows with tempo → no freebies, bigger flicks)
   beatSpawn:true, beatSpawnSixteenths:[2,3,4,6,8,12,16], beatSpawnPitchDeg:8,   // BEAT-QUANTIZED SPAWN (arrival-timing): pick each orb's distance so the shot's FLIGHT TIME = one of these 16th-note counts (k/16 beat) → to land ON the beat you RELEASE exactly k sixteenths early, so every correct release falls on a rhythmic subdivision (distance encodes the syncopation). Reduced pitch keeps orbs near eye-height so the flight-time model holds. beatSpawn:false → the old cube-root distance.
   // THE SURVIVING EXPERT k-SET UNDER THE SIXTY CAP (parcel P, computed with the real solver in beatSpawnDist against the SHIPPED constants — projSpeed 28/projSpeedFast 72 from SENSEI_PACK, projGravity 16, rangeNear 8, rangeMax 28): the LIST DOES NOT CHANGE — infeasible k's have always dropped out by arithmetic, and they still do. AT EXACTLY 60 BPM (dT 1.00, s 72 m/s) against rangeMax the feasible set is {2, 3, 4, 6} at d = {9.00, 13.50, 17.99, 26.98} m; k=8/12/16 need 35.94/53.81/71.55 m and are out of reach. Over the WHOLE new live band 20..60 (far = rangeMax): k=2,3,4 are feasible throughout, k=6 enters at 40.1 bpm, k=8/12/16 never — the expert lead is therefore the SIX-sixteenth (3/8-beat) call, not the old 8..16. On a LAST QUARTER (farMul 1.3, band 10.4..36.4 m) the set at 60 shifts out to {3, 4, 6, 8}, which is the one night k=8 speaks at all. At the CLOSE end (state.range at rangeStart 11) only k=2 is ever feasible, at every tempo — so a night's k vocabulary genuinely opens as the distance shell marches out, which is what the shell was for.
@@ -233,6 +234,16 @@ const CFG = {
   // now-line — THE WAKE, the run you just played. The bend at your feet drives the camera instead of the old noise lissajous.
   road:{ on:true, lookAheadBeats:8, widthM:14, bandGlyphs:true, mercyBoost:1.6, fillMark:true, holdDemo:false },   // lookAheadBeats = beats of road visible ahead (8 × ROAD_BAND_M 10 m = 80 m, exactly where the night fog reaches 0.60 — the last band the eye can still read) · widthM = ribbon width, swept about the night-seeded centreline · bandGlyphs = the lane letter rendered mid-band, the "and" (and THE ONE SWITCH that stands the crosshair letter down — ROAD_LANE_READY, index.html:1749; WAVE 8, PARCEL W: the Moonline's road is COLOUR-ONLY and emits no glyph pass at all, so under the ribbon this flag reaches nothing and the letter is at the crosshair whatever it says — it still governs wave 7's road under moonline.on:false) · mercyBoost = the mercy bar's luminance against the crest's 1.0, and it is a WIDE band because its four beats drop their interior "1" lines (you see the exhale 2.0 bars = 8.0 s at 60 bpm / 24.0 s at 20 bpm before it lands) · fillMark = the elected tank's OWED gate beats carry an amber edge-mark ("3, 4, 1" rolling in) · holdDemo = the hold scaffold's debug flag: the band model carries len>1 sustained bands with a release edge, and this proves the RENDER path with zero gameplay reads (see roadHoldAt)
 };
+// Parcel 1: the single networking kill-switch. netEnabled() is false on a default load (no query), so no Supabase
+// SDK, Realtime channel, Ghost Relay call, sky-day fetch, or dojo board fetch ever runs. ?offline=0 opts back into
+// today's network behavior; ?offline=1 forces offline. Never throws when location is absent.
+function netEnabled(){
+  let q='';
+  try{ q=(location.search||'')+(location.hash||''); }catch(e){}
+  if(/(?:^|[?&#])offline=0(?:[=&#]|$)/.test(q)) return true;
+  if(/(?:^|[?&#])offline=1(?:[=&#]|$)/.test(q)) return false;
+  return !CFG.offline;
+}
 const GH_CHALK=!!CFG.ghostChalk;   // construction-time authority: the wall builders run before the record section initializes
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 /* RNG — gameplay randomness goes through rnd() (plain Math.random; the seeded daily was removed) */
@@ -3578,6 +3589,7 @@ function announceSkyDay(pack){
 }
 function flushSkyDayAnnounce(){ if(_skyDayPending && !state.running) announceSkyDay(_skyDayPending); }   // the parked announcement, spoken at the next menu/pause surface — a no-op on every card that had nothing waiting, and (1.2) a no-op for the whole life of a deal.on:false build, which never parks anything
 async function loadSkyDay(){
+  if(typeof netEnabled==='function' && !netEnabled()) return null;
   if(SKY_MODE==='decorative') return null;
   const C=CFG.skyDay, ctl=(typeof AbortController!=='undefined')?new AbortController():null;
   const to=setTimeout(()=>{ if(ctl) ctl.abort(); },Math.max(1000,+C.timeoutMs||8000));
@@ -8690,7 +8702,7 @@ function updateFlock(dt){
    Revival path for lanes, gifts and returning stars: git ad8a9a9 and SPEC_THE_VISITOR / SPEC_THE_GIFT / SPEC_THE_INVITATION. */
 const GH_RECORD=!!CFG.ghostRecord;
 const GH_FAST_TRIM=CFG.ghostTrimFast!==0;
-const GH_SHARE=!!CFG.ghostShare;                                          // raw boolean first: false means no token, relay call or visitor/mail allocation
+const GH_SHARE=!!CFG.ghostShare && (typeof netEnabled!=='function' || netEnabled());   // raw boolean first: false means no token, relay call or visitor/mail allocation
 const GH_STORE_KEY='aimdojo.ghost', GH_VERSION=1;
 const GH_WORTHY_ARRIVALS=8, GH_WORTHY_DUR=45;
 const GH_CAP_BPM=200, GH_CAP_TARGETS=1200, GH_CAP_TAPS=2400, GH_CAP_FIRES=1200, GH_CAP_MAIL=64, GH_MAX_BYTES=100000;
@@ -10608,6 +10620,7 @@ function skyBriefStillCurrent(seq,user,generation){
   return seq===_skyBriefSeq&&user===_skyBriefFlowUser&&user===_skyAuthUser&&skyBriefEligible()&&skyBriefPauseOpen()&&ctl&&ctl.state&&ctl.state.generation===generation;
 }
 async function fetchSkyBriefForPause(){
+  if(typeof netEnabled==='function' && !netEnabled()) return;
   const ctl=_skyProfileController;
   if(!skyBriefEligible()||!skyBriefPauseOpen()||!ctl||typeof ctl.getSkyBrief!=='function'){ renderSkyBriefUi(); return; }
   const seq=++_skyBriefSeq, user=_skyAuthUser, generation=ctl.state.generation;
@@ -10847,6 +10860,7 @@ function skyAcceptAuthSession(session){   // synchronous account quarantine; no 
 async function initSaveMySky(){
   if(!skySave.details) return;
   if(!CFG.saveMySky){ skySave.details.hidden=true; return; }
+  if(typeof netEnabled==='function' && !netEnabled()){ skySave.details.hidden=true; return; }
   skyPopulateTzSelect(); skyClearForm(); skyRenderAccount(true);
   if(!ensureSkyProfileController()||!SUPABASE_AUTH_URL||typeof CFG.supabaseAnonKey!=='string'||!CFG.supabaseAnonKey){ skySetStatus(T('saveSkyNotConfigured','SAVE MY SKY IS NOT CONFIGURED'),false); return; }
   if(location.protocol!=='http:'&&location.protocol!=='https:'){ skySetStatus(T('saveSkyNeedsWeb','SAVE MY SKY NEEDS HTTP(S) · PLAY STILL WORKS'),false); return; }
@@ -11165,6 +11179,7 @@ function realtimeFailQuiet(sb,reason){
   try{ console.warn('Aim Dojo realtime disabled for this page ('+(reason||'connection failure')+').'); }catch(e){}
 }
 function initRealtime(){
+  if(typeof netEnabled==='function' && !netEnabled()) return;
   if(rtCh || rtFailed || !window.supabase) return;
   let sb=null;
   try{
@@ -11181,12 +11196,13 @@ function initRealtime(){
     });
   }catch(e){ realtimeFailQuiet(sb,'setup failure'); }
 }
-function loadRealtimeClient(){ if(rtCh || rtFailed) return; if(window.supabase) initRealtime(); else loadScriptOnce(SUPABASE_JS).then(initRealtime).catch(()=>{ realtimeFailQuiet(null,'client load failure'); }); }
-function broadcastAim(){ if(!rtCh) return; const now=performance.now(); if(now-lastBcast<85) return; lastBcast=now;
+function loadRealtimeClient(){ if(typeof netEnabled==='function' && !netEnabled()) return; if(rtCh || rtFailed) return; if(window.supabase) initRealtime(); else loadScriptOnce(SUPABASE_JS).then(initRealtime).catch(()=>{ realtimeFailQuiet(null,'client load failure'); }); }
+function broadcastAim(){ if(!rtCh) return; if(typeof netEnabled==='function' && !netEnabled()) return; const now=performance.now(); if(now-lastBcast<85) return; lastBcast=now;
   try{ rtCh.send({type:'broadcast', event:'aim', payload:{id:clientId(), n:playerName(), y:yaw, p:pitch, k:state.hits, s:state.streak}}); }catch(e){} }   // k/s ride the existing aim send (presence + opponent reticles)
 const REMOTE_UPDATE_STEP=1/30; let remoteAccum=REMOTE_UPDATE_STEP;
 function updateRemotes(dt){
   if(remotes.size===0) return;
+  if(typeof netEnabled==='function' && !netEnabled()) return;
   const now=performance.now();
   if(state.running){ remoteAccum+=dt; if(remoteAccum<REMOTE_UPDATE_STEP) return; remoteAccum=0; }
   for(const [id,r] of remotes){
@@ -11272,6 +11288,7 @@ async function submitDojo(){
   // remember YOUR best runtime for board display even if the remote `runtime` column isn't live yet
   try{ const map=JSON.parse(localStorage.getItem('aimdojo.rtmap')||'{}'); map[clientId()]=Math.max(map[clientId()]||0, s.dur); localStorage.setItem('aimdojo.rtmap', JSON.stringify(map)); }catch(e){}
   renderDojoBests();
+  if(typeof netEnabled==='function' && !netEnabled()) return;   // offline: local best is saved and shown; skip the name prompt and every network write
   if(!improved) return;                                        // nothing new to publish → skip the network write (don't spam on every pause)
   promptNameOnFirstRecord();
   // Railway /dojo + table NOT NULL still expect far/high/streak/kills; peak_bpm + runtime are the ranked metrics
@@ -11288,6 +11305,11 @@ function _localRuntime(cid){ try{ const map=JSON.parse(localStorage.getItem('aim
 async function loadDojoBoard(){
   const list=gid('dojoList'); if(!list) return;
   ensureBoardGen();
+  if(typeof netEnabled==='function' && !netEnabled()){
+    const tabs=gid('dojoTabs'); if(tabs) tabs.style.display='none';
+    list.style.display='none'; list.textContent='';
+    return;
+  }
   let col=_DOJO_SORTS[dojoSort]?dojoSort:'peak_bpm';
   // Prefer BPM+TIME. If `runtime` column isn't migrated yet (PostgREST 42703), fall back to peak_bpm-only.
   // Cache: use cache:'no-store' ONLY — do NOT put &_=… in the query (PostgREST treats unknown params as filters → 400 → "offline").

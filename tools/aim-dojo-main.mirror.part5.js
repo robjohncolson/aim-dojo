@@ -9312,6 +9312,18 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
 function ghostVisitorMailLine(){
   if(!GH_SHARE || _ghostMailSpoken || !_ghostMailRows || _ghostMailRows.length<1) return '';
   const sigils=[]; let seen=0;
@@ -10608,6 +10620,7 @@ function skyBriefStillCurrent(seq,user,generation){
   return seq===_skyBriefSeq&&user===_skyBriefFlowUser&&user===_skyAuthUser&&skyBriefEligible()&&skyBriefPauseOpen()&&ctl&&ctl.state&&ctl.state.generation===generation;
 }
 async function fetchSkyBriefForPause(){
+  if(typeof netEnabled==='function' && !netEnabled()) return;
   const ctl=_skyProfileController;
   if(!skyBriefEligible()||!skyBriefPauseOpen()||!ctl||typeof ctl.getSkyBrief!=='function'){ renderSkyBriefUi(); return; }
   const seq=++_skyBriefSeq, user=_skyAuthUser, generation=ctl.state.generation;
@@ -10847,6 +10860,7 @@ function skyAcceptAuthSession(session){   // synchronous account quarantine; no 
 async function initSaveMySky(){
   if(!skySave.details) return;
   if(!CFG.saveMySky){ skySave.details.hidden=true; return; }
+  if(typeof netEnabled==='function' && !netEnabled()){ skySave.details.hidden=true; return; }
   skyPopulateTzSelect(); skyClearForm(); skyRenderAccount(true);
   if(!ensureSkyProfileController()||!SUPABASE_AUTH_URL||typeof CFG.supabaseAnonKey!=='string'||!CFG.supabaseAnonKey){ skySetStatus(T('saveSkyNotConfigured','SAVE MY SKY IS NOT CONFIGURED'),false); return; }
   if(location.protocol!=='http:'&&location.protocol!=='https:'){ skySetStatus(T('saveSkyNeedsWeb','SAVE MY SKY NEEDS HTTP(S) · PLAY STILL WORKS'),false); return; }
@@ -11165,6 +11179,7 @@ function realtimeFailQuiet(sb,reason){
   try{ console.warn('Aim Dojo realtime disabled for this page ('+(reason||'connection failure')+').'); }catch(e){}
 }
 function initRealtime(){
+  if(typeof netEnabled==='function' && !netEnabled()) return;
   if(rtCh || rtFailed || !window.supabase) return;
   let sb=null;
   try{
@@ -11181,12 +11196,13 @@ function initRealtime(){
     });
   }catch(e){ realtimeFailQuiet(sb,'setup failure'); }
 }
-function loadRealtimeClient(){ if(rtCh || rtFailed) return; if(window.supabase) initRealtime(); else loadScriptOnce(SUPABASE_JS).then(initRealtime).catch(()=>{ realtimeFailQuiet(null,'client load failure'); }); }
-function broadcastAim(){ if(!rtCh) return; const now=performance.now(); if(now-lastBcast<85) return; lastBcast=now;
+function loadRealtimeClient(){ if(typeof netEnabled==='function' && !netEnabled()) return; if(rtCh || rtFailed) return; if(window.supabase) initRealtime(); else loadScriptOnce(SUPABASE_JS).then(initRealtime).catch(()=>{ realtimeFailQuiet(null,'client load failure'); }); }
+function broadcastAim(){ if(!rtCh) return; if(typeof netEnabled==='function' && !netEnabled()) return; const now=performance.now(); if(now-lastBcast<85) return; lastBcast=now;
   try{ rtCh.send({type:'broadcast', event:'aim', payload:{id:clientId(), n:playerName(), y:yaw, p:pitch, k:state.hits, s:state.streak}}); }catch(e){} }   // k/s ride the existing aim send (presence + opponent reticles)
 const REMOTE_UPDATE_STEP=1/30; let remoteAccum=REMOTE_UPDATE_STEP;
 function updateRemotes(dt){
   if(remotes.size===0) return;
+  if(typeof netEnabled==='function' && !netEnabled()) return;
   const now=performance.now();
   if(state.running){ remoteAccum+=dt; if(remoteAccum<REMOTE_UPDATE_STEP) return; remoteAccum=0; }
   for(const [id,r] of remotes){
@@ -11272,6 +11288,7 @@ async function submitDojo(){
   // remember YOUR best runtime for board display even if the remote `runtime` column isn't live yet
   try{ const map=JSON.parse(localStorage.getItem('aimdojo.rtmap')||'{}'); map[clientId()]=Math.max(map[clientId()]||0, s.dur); localStorage.setItem('aimdojo.rtmap', JSON.stringify(map)); }catch(e){}
   renderDojoBests();
+  if(typeof netEnabled==='function' && !netEnabled()) return;   // offline: local best is saved and shown; skip the name prompt and every network write
   if(!improved) return;                                        // nothing new to publish → skip the network write (don't spam on every pause)
   promptNameOnFirstRecord();
   // Railway /dojo + table NOT NULL still expect far/high/streak/kills; peak_bpm + runtime are the ranked metrics
@@ -11288,6 +11305,11 @@ function _localRuntime(cid){ try{ const map=JSON.parse(localStorage.getItem('aim
 async function loadDojoBoard(){
   const list=gid('dojoList'); if(!list) return;
   ensureBoardGen();
+  if(typeof netEnabled==='function' && !netEnabled()){
+    const tabs=gid('dojoTabs'); if(tabs) tabs.style.display='none';
+    list.style.display='none'; list.textContent='';
+    return;
+  }
   let col=_DOJO_SORTS[dojoSort]?dojoSort:'peak_bpm';
   // Prefer BPM+TIME. If `runtime` column isn't migrated yet (PostgREST 42703), fall back to peak_bpm-only.
   // Cache: use cache:'no-store' ONLY — do NOT put &_=… in the query (PostgREST treats unknown params as filters → 400 → "offline").
