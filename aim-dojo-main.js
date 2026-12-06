@@ -5400,6 +5400,118 @@ function scheduleReverbBuild(delay){
   if(window.requestIdleCallback && !state.running) window.requestIdleCallback(run,{timeout:delay||1600});
   else setTimeout(run, delay||1200);
 }
+/* Parcel 3B. Dry Opus notes replace the piano FM graph on the N64 tier only.
+   One file per pitch, velocity as a GainNode (this FM patch scales linearly, so breathy-to-full stays continuous).
+   The buffer enters the synth's own volume node: the live filter, delay, reverb and HRTF panner still shape it.
+   Chorus stays on the live synth because its release is rewritten while the note is held. ?piano=0 stays live.
+   Decoding is idle. Until a buffer is ready the original trigger runs, so the first click never waits. */
+let _n64Map=null, _n64Meta=null, _n64Ready=false, _n64Loads=0, _n64Live=[];
+function n64PitchKey(freq){
+  const f=+freq;
+  if(!(f>0)) return '';
+  return (Math.round(f*100)/100).toFixed(2);
+}
+function n64Inject(voice){
+  const node=voice && voice.output && voice.output.input && voice.output.input.input;
+  return node && typeof node.connect==='function' ? node : null;
+}
+function n64EnsureLoad(){
+  if(_n64Ready || _n64Loads) return;
+  const ctx=(typeof Tone!=='undefined' && Tone.getContext && Tone.getContext().rawContext) || null;
+  if(!ctx || typeof fetch!=='function' || typeof ctx.decodeAudioData!=='function') return;
+  _n64Loads=1;
+  fetch('assets/audio/manifest.json').then(r=>{ if(!r.ok) throw new Error('bake manifest'); return r.json(); }).then(man=>{
+    const jobs=[], voices=man && man.voices || {};
+    for(const timbre in voices){
+      const files=voices[timbre] && voices[timbre].files;
+      for(const pitch in files) jobs.push(['assets/audio/'+files[pitch], timbre+'|'+pitch]);
+    }
+    const map=new Map();
+    let cursor=0;
+    const pump=()=>{
+      if(cursor>=jobs.length){ _n64Map=map; _n64Meta=man; _n64Ready=map.size>0; return; }
+      const batch=jobs.slice(cursor, cursor+=4);
+      Promise.all(batch.map(([url,key])=>fetch(url).then(r=>{ if(!r.ok) throw new Error(url); return r.arrayBuffer(); }).then(ab=>ctx.decodeAudioData(ab.slice(0))).then(buf=>{ map.set(key, buf); }).catch(()=>{}))).then(pump);
+    };
+    pump();
+  }).catch(()=>{ _n64Loads=0; });
+}
+function n64DurSec(dur){
+  if(typeof dur==='number' && isFinite(dur)) return dur>0.02?dur:0.02;
+  try{ const s=Tone.Time(dur).toSeconds(); if(s>0.02) return s; }catch(e){}
+  return 0;
+}
+function n64PlayOne(voice, timbre, freq, dur, when, vel){
+  const key=n64PitchKey(freq);
+  const buf=_n64Map && _n64Map.get(timbre+'|'+key);
+  const node=n64Inject(voice);
+  if(!buf || !node) return false;
+  const meta=(_n64Meta && _n64Meta.voices && _n64Meta.voices[timbre]) || {};
+  const trim=+meta.trimSec || +_n64Meta.trimSec || 0;
+  const gate=+meta.gateSec || buf.duration;
+  const ctx=node.context;
+  const src=ctx.createBufferSource();
+  const g=ctx.createGain();
+  const v=typeof vel==='number' && vel>0 ? vel : 1;
+  let at=typeof when==='number' && isFinite(when) ? when : ctx.currentTime;
+  if(at<ctx.currentTime) at=ctx.currentTime;
+  src.buffer=buf; src.connect(g); g.connect(node);
+  g.gain.setValueAtTime(v, at);
+  const durSec=n64DurSec(dur);
+  if(durSec>0 && durSec<gate-0.001){
+    const fade=Math.min(0.025, Math.max(0.01, durSec*0.3));
+    const cut=at+durSec;
+    g.gain.setValueAtTime(v, Math.max(at, cut-fade));
+    g.gain.linearRampToValueAtTime(0.0001, cut);
+    src.stop(cut+0.01);
+  }
+  src.onended=()=>{ try{ src.disconnect(); g.disconnect(); }catch(e){} };
+  src.start(at, trim>0?trim:0);
+  _n64Live.push({src:src, g:g});
+  const now=ctx.currentTime;
+  while(_n64Live.length>16){
+    const old=_n64Live.shift();
+    try{
+      old.g.gain.cancelScheduledValues(now);
+      old.g.gain.setValueAtTime(Math.max(0.0001, old.g.gain.value), now);
+      old.g.gain.linearRampToValueAtTime(0.0001, now+0.015);
+      old.src.stop(now+0.02);
+    }catch(e){}
+  }
+  return true;
+}
+function n64PlayBaked(voice, timbre, note, dur, time, vel){
+  if(!_n64Ready) return false;
+  if(typeof vel==='number' && !(vel>0)) return true;
+  const notes=Array.isArray(note)?note:[note];
+  if(!notes.length) return false;
+  for(let i=0;i<notes.length;i++){
+    const key=n64PitchKey(notes[i]);
+    if(!key || !_n64Map.get(timbre+'|'+key)) return false;
+  }
+  let started=0;
+  for(let i=0;i<notes.length;i++){
+    if(!n64PlayOne(voice, timbre, notes[i], dur, time, vel)) return started>0;
+    started++;
+  }
+  return true;
+}
+function n64WrapVoice(voice, timbre){
+  if(!voice || voice._n64Timbre || typeof voice.triggerAttackRelease!=='function') return;
+  const orig=voice.triggerAttackRelease.bind(voice);
+  voice._n64Timbre=timbre;
+  voice.triggerAttackRelease=function(note, dur, time, vel){
+    try{ if(n64PlayBaked(voice, timbre, note, dur, time, vel)) return; }catch(e){}
+    return orig(note, dur, time, vel);
+  };
+  n64EnsureLoad();
+}
+function n64ArmBakedVoices(){
+  if(typeof N64_TIER==='undefined' || !N64_TIER || typeof PIANO==='undefined' || !PIANO) return;
+  n64WrapVoice(tick,'fm'); n64WrapVoice(bass,'fm'); n64WrapVoice(arp,'fm'); n64WrapVoice(tapSynth,'fm');
+  n64WrapVoice(pad,'fm'); n64WrapVoice(lead,'fm'); n64WrapVoice(tune,'fm');
+  n64WrapVoice(pianoSfx,'fm'); n64WrapVoice(chordSynth,'fm');
+}
 function buildDrums(){
   if(drumsBuilt || !toneReady) return;
   try{
@@ -5437,6 +5549,7 @@ function buildDrums(){
     try{ tune=new Tone.Synth({oscillator:{type:'sine'},envelope:{attack:0.008,decay:0.18,sustain:0.08,release:0.28}}).connect(new Tone.Filter(5600,'lowpass').connect(CHIP_DRY?new Tone.Volume(-5).connect(drumBus):new Tone.FeedbackDelay({delayTime:'8n',feedback:0.12,wet:0.15}).connect(new Tone.Volume(-5).connect(drumBus)))); }catch(e){ tune=null; }   // HOOK melody (pass 3): sine + longer notes + light delay, sits ABOVE the arp bed; own voice so kills never cut the phrase
     }
     if(typeof N64_TIER!=='undefined' && N64_TIER && pad && !(pad.maxPolyphony<=8)) pad.maxPolyphony=8;   // a chord plus one overlapping release. Tick and lead stay at 4. Full desktop keeps Tone's own cap so the piano graph fixture stays exact.
+    if(typeof N64_TIER!=='undefined' && N64_TIER) n64ArmBakedVoices();
     drumsBuilt=true;
   }catch(e){ drumsBuilt=false; }
 }
@@ -5599,6 +5712,7 @@ function initAudio(){
     try{ firePluck=new Tone.Synth({oscillator:{type:'sine'},envelope:{attack:0.001,decay:0.07,sustain:0,release:0.03}}).connect(new Tone.Volume(-10).toDestination()); }catch(e){ firePluck=null; }   // in-key pluck so the launch sits with the song
     }
     if(typeof N64_TIER!=='undefined' && N64_TIER && chordSynth && !(chordSynth.maxPolyphony<=8)) chordSynth.maxPolyphony=8;
+    if(typeof N64_TIER!=='undefined' && N64_TIER) n64ArmBakedVoices();
     toneReady=true;
   }catch(e){ toneReady=false; audioInit=false; }
   applyAudioState();
@@ -6168,6 +6282,7 @@ function pianoFieldBuild(F,ctx){
       panner.panningModel=PIANO_PANNING;panner.refDistance=8;panner.rolloffFactor=0.25;panner.distanceModel='inverse';panner.maxDistance=120;   // ?panning=equalpower is an explicit spatial-audio comparison; default remains HRTF
       const patch=pianoPatch();patch.envelope={...patch.envelope,decay:CFG.piano.orbDecay,sustain:CFG.piano.orbSustain,release:CFG.piano.orbRelease};   // keep the accepted hammer and harmonics, with time for the sphere's string to ring
       v.osc=new Tone.FMSynth({...patch,context:F.toneContext});v.osc.connect(gain);gain.connect(panner);panner.connect(listener.getInput());
+      if(typeof N64_TIER!=='undefined' && N64_TIER) n64WrapVoice(v.osc,'fm-orb');
     }
     F.ctx=ctx;F.voices=built;return true;
   }catch(e){for(const v of built){try{if(v.osc)v.osc.dispose();v.gain.disconnect();v.panner.disconnect();}catch(ignore){}}return false;}

@@ -6827,6 +6827,121 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function dealPairSpawn(){
+  // WANING GIBBOUS only, and it owns the WHOLE spawn moment on that night: the pair is decided BEFORE the primary is
+  // built, because both members have to be plain Echoes and a kind cannot be taken back once it has moved an orb.
+  // Both members are NORMAL orbs — no new kind, no new law: each takes the same beat-quantized distance draw every
+  // Echo takes, and the only thing the pair does is steer the companion onto a DIFFERENT subdivision than its primary
+  // (see _dealPairK in beatSpawnDist), so the two ask for two different release moments that LAND on one beat. That
+  // is a chord volley you can plan, built entirely out of the distance-is-syncopation law the game already runs on.
+  // WHY KIND 0 IS PINNED (1.1): gold overrides the orb's POSITION by goldDistMul after the distance is drawn, which
+  // silently divorces that member's real flight time from the k it was chosen for — the shared landable beat, the one
+  // thing the rule promises, would be gone. Speed's shortened life and the mover's faster drift break the same promise
+  // more gently. So a dealt pair is pure volley material and takes no kind override at all; the rest of the field's
+  // kind rolls are untouched. The roll is still SPENT (the ternary below discards it) so a pairs night's spawn costs
+  // exactly the draws every other night's spawn costs — the phase's extra draws stay confined to the pair roll here
+  // and the companion's own spawn, which an ACTIVE phase rule is allowed to spend on its own nights (1.1).
+  if(_deal.pairChance<=0 || !state.running || templeActive || trainMode){ spawnRhythmOrb(); return; }   // defence in depth: the call site already read the raw boolean and the chance, so this is the ordinary spawn on any night that reaches it anyway
+  if(rnd()>=_deal.pairChance){ spawnRhythmOrb(); return; }   // an unpaired beat on a pairs night is an ordinary beat, kind roll and all
+  _dealPairing=true;
+  try{
+    spawnRhythmOrb();          // the PRIMARY, pinned plain
+    _dealPairK=_beatSpawnK;    // its FINAL k, latched by the spawn that just returned (the tank's close re-draw included)
+    spawnRhythmOrb();          // the COMPANION, pinned plain and steered onto a different subdivision
+  }finally{ _dealPairK=-1; _dealPairing=false; }   // cleared whatever happens, so a throw can never leave a stale pairing to steer — or silence the kind of — an unrelated Echo
+}
+function dealWind(){
+  // The two waxing phases deal the shipped wind system ON — same clouds, same ballistics, same HUD, nothing new.
+  // The direction and strength are SEEDED FROM THE LOCAL DATE, not from Math.random: the deal must be the same on
+  // every device under the same sky, and (just as load-bearing) the opt-in path's two Math.random draws must not
+  // appear on a night nobody opted in — rnd() IS Math.random in free play, so spending two here would shift the
+  // spawn stream against a deal.on:false build.
+  const d=new Date(), key=(d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate())|0;
+  let x=Math.imul(key^0x9e3779b9,0x21f0aaad); x^=x>>>15; x=Math.imul(x,0x735a2d97); x^=x>>>15;
+  const a=((x>>>0)/4294967296)*Math.PI*2;
+  x=Math.imul(x^0x85ebca6b,0xc2b2ae35); x^=x>>>13;
+  const m=(CFG.windMin+((x>>>0)/4294967296)*(CFG.windMax-CFG.windMin))*_deal.windMul;
+  windX=Math.cos(a)*m; windZ=Math.sin(a)*m;
+}
+/* ---- SENSEI'S ONE QUESTION (wave 4, parcel L) ----
+   THE BOW's ledger is already the whole instrument: one {errMs,k} per scoring arrival, where k is the subdivision of
+   LEAD that Echo was spawned for. Bin the ledger by k — NEAR (≤4 sixteenths) · MID (5-8) · FAR (≥9) — and a night can
+   answer exactly one question: at which distance does this player consistently arrive off the beat, and which way?
+   That answer replaces the Bow's sky fact (never joins it), is persisted, and while it is fresh it bends the opening
+   swells' k choice toward the weak lead — WEIGHTS on the single draw beatSpawnDist already takes, so the stream is
+   unchanged draw for draw. Nothing here is announced, counted, compared to yesterday, or scored: it is an observation
+   with a two-night cooldown, and its only other expression is a night that happens to ask more of the lead you lean on.
+   Everything below rests inert with sensei.on:false, in the trainer, and in the Temple. */
+const SENSEI_KEY='aimdojo.sensei';
+const SENSEI_BINS=['near','mid','far'];   // the ONLY bin names storage may carry (indexOf IS the validator) — and the second half of every line key
+const SENSEI_DIRS=['early','late'];       // …and the only two directions, index-aligned with dir 0=early (mean arrival BEFORE the beat) / 1=late
+const SENSEI_LINE_EN=['YOUR LINKS MEET THE NEAR ECHOES EARLY · LET THEM COME TO YOU','YOUR LINKS FIND THE MIDDLE ECHOES EARLY · HOLD ONE BREATH','YOUR LINKS REACH THE FAR ECHOES EARLY · LET THEM BREATHE',
+  'YOUR LINKS MEET THE NEAR ECHOES LATE · THEY ARE ALREADY THERE','YOUR LINKS FIND THE MIDDLE ECHOES LATE · SEND ONE BREATH SOONER','YOUR LINKS REACH THE FAR ECHOES LATE · THE LONG LEAD ASKS FOR MORE'];   // index = dir*3 + bin. Six observations and no seventh: each names WHERE and WHICH WAY, then offers one breath of advice. No number, no count, no verdict, and nothing about a night that already happened
+let _senseiPrev=null;   // the last stored observation {bin,dir} while it is still fresh — the ONLY thing the cooldown reads (a record older than freshHours is not "last time" and is forgotten for every purpose at once)
+let _senseiWeak=-1;     // the lead bin this run's opening swells drill, or -1 for a neutral night — written once at resetSession, read only through senseiWeightLive()
+function senseiReset(){ _senseiPrev=null; _senseiWeak=-1; }
+function senseiBin(k){ return k<1 ? -1 : (k<=4 ? 0 : (k<=8 ? 1 : 2)); }   // k 0 = the unquantized cube-root fallback distance: it encodes no lead at all, so it is not evidence about one
+const SENSEI_INT_RE=/^-?[0-9]+$/;   // THE WHOLE GRAMMAR for a number that arrived as text: an optional minus and decimal digits. No '+1', no '1.0', no '1e3', no '0x10', no ' ' — those are not how this build writes a number, so they are not numbers here
+function senseiNum(v){
+  // 1.2 — THE ONE NUMERIC GATE for this envelope, and the fix for a real hole: `+o.n` said 1 to `true`, to `[1]` and
+  // to `["2"]`, so three values that could not possibly have been written by senseiSave sailed through every check
+  // behind it. Coercion is not validation. A NUMBER is admitted when it is finite; a STRING only when it spells a
+  // plain decimal integer (a numeric string that really is a count is still a count). Booleans, arrays, objects,
+  // null, undefined and functions are null here — and a null rejects the WHOLE record, silently, at the call site.
+  if(typeof v==='number') return isFinite(v)?v:null;
+  if(typeof v!=='string') return null;
+  const s=v.trim(); if(!SENSEI_INT_RE.test(s)) return null;
+  const x=+s; return isFinite(x)?x:null;   // a 400-digit integer parses to Infinity, and Infinity is not a count
+}
 function senseiLoad(){
   // A VALIDATOR, not a parser (the wave-3 storage discipline): anything that is not exactly this build's envelope —
   // one of the three bin names, one of the two directions, a sample count that is a real count (a finite integer, at
@@ -9187,109 +9302,5 @@ function ghostChalkObserve(r){
       const mark=marks[k]; if(mark.w>0 && ghostChalkVisible(U.uArchN0.value+ML_ARCH_EVERY*k,mark.x,mark.y,s+1)){ visitor.shown=true; break; }
     }
   }
-}
-function ghostChalkTap(k,beats,nd,bps,w){
-  if(!GH_CHALK || reduceMotion || !ML_MERCY_INVERSE || !state.running || trainMode || templeActive || bonusActive || _bow.stage>=BOW.LAST) return false;
-  if(!Number.isInteger(k) || k<0 || k>3 || !Number.isFinite(beats) || !(nd>0) || !(bps>0) || !(w>=0)) return false;
-  if(Math.abs(beats*nd-Math.round(beats*nd))*bps/nd>w || !_ghostMarksOut || !_ghostMercyMarks || _ghostMarksOut.length>=GH_CAP_MAIL || !roadWallMat) return false;
-  const U=roadWallMat.uniforms, r=beats+(CFG.grooveGroove?CFG.grooveFreezePhase:0);
-  for(let slot=0;slot<ML_WALL_N;slot++){
-    const b=U.uArchN0.value+ML_ARCH_EVERY*slot, kind=U.uK.value[slot], ahead=(b-r)*ROAD_MPB;
-    if(kind<0.5 || kind>=1.5 || ahead<=0 || ahead>=ROAD_FADE1) continue;
-    if(!ghostChalkVisible(b,GH_MARK_LANES[k]*ML_WALL_DJ,1)) continue;
-    if(_ghostMercyMarks.has(b)) return false;
-    const row=[ghostRoadTime(),k]; _ghostMarksOut.push(row); _ghostMercyMarks.set(b,row);
-    ghostChalkInstall(); return true;
-  }
-  return false;
-}
-// Received chalk uses one lazy draw for at most 256 receipt quads (1024 vertices/512 triangles), no assets or audio. Assignment supplies physical door boundaries; same-lane overlaps keep receipt order.
-let _ghostMailMesh=null, _ghostMailGeometry=null;
-function ghostMailVertexShader(){ if(!GH_CHALK || !ML_WALLS) return ''; return [
-  'uniform float uNow,uArchN0,uMarkFocalPx,uWallSeed; uniform vec2 uBase; uniform vec3 uA,uW,uP;',
-  'attribute vec2 aCorner,aMail; varying vec2 vMailP; varying float vMailHue,vMailInk,vMailRetire,vMailSeed;',
-  ...(ML_BITE?['uniform vec3 uBite;']:[]),
-  ...(ML_TERRAIN?[roadTerrainShader()]:[]),
-  'void main(){',
-  '  float b=position.x, x=position.y, y='+_roadG(ML_WALL_APEX*0.32)+'+aCorner.y*'+_roadG(ML_WALL_APEX*0.07)+', slot=(b-uArchN0)/'+_roadG(ML_ARCH_EVERY)+';',
-  '  vec3 ph=uW*b+uP, sc=sin(ph), co=cos(ph); float cx=dot(uA,sc)'+(ML_BITE?'+uBite.x*sin(uBite.y*b+uBite.z)':'')+'-uBase.x-uBase.y*(b-uNow);',
-  '  float cd=dot(uA*uW,co)'+(ML_BITE?'+uBite.x*uBite.y*cos(uBite.y*b+uBite.z)':'')+'-uBase.y, u=(b-uNow)*'+_roadG(ROAD_MPB)+'; vec2 lat=normalize(vec2('+_roadG(ROAD_MPB)+',cd));',
-  '  vec3 P=vec3(cx+lat.x*x,y,-u+lat.y*x); float tv=1.0;',
-  ...(ML_TERRAIN?['  tv=terrainVis(u,P.x,0.0); P.y+=cyAt(u);']:[]),
-  '  vec4 eye=viewMatrix*vec4(P,1.0); float halfW=1.5*max(0.0,-eye.z)/max(1.0,uMarkFocalPx); x+=aCorner.x*halfW; P+=vec3(lat.x,0.0,lat.y)*(aCorner.x*halfW);',
-  '  float shown=step(-0.5,slot)*step(slot,'+_roadG(ML_WALL_N-0.5)+')*(1.0-step(1.5,aMail.y));',
-  '  vMailP=vec2(x,y); vMailHue=aMail.x; vMailInk=0.9*(1.0-smoothstep('+_roadG(ROAD_FADE0)+','+_roadG(ROAD_FADE1)+',abs(u)))*step(0.5,tv)*shown; vMailRetire=smoothstep('+_roadG(ML_WALL_REAR0)+','+_roadG(ML_WALL_REAR1)+',b-uNow); vMailSeed=uWallSeed+slot*13.7;',
-  '  gl_Position=projectionMatrix*viewMatrix*vec4(P,1.0);',
-  '}'
-].join('\n'); }
-function ghostMailFragmentShader(){ if(!GH_CHALK || !ML_WALLS) return ''; return [
-  'varying vec2 vMailP; varying float vMailHue,vMailInk,vMailRetire,vMailSeed;',
-  ...(!LOW?[
-  'float mailHash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7))+vMailSeed)*43758.5453); }',
-  'float mailVn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); float a=mailHash(i),b=mailHash(i+vec2(1.0,0.0)),c=mailHash(i+vec2(0.0,1.0)),d=mailHash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }'
-  ]:[]),
-  'void main(){ if(vMailInk<=0.004 || vMailRetire<=0.004) discard;',
-  ...(!LOW?['  if(vMailRetire<mailVn(vMailP*5.3+19.1)) discard;']:['  float powder=0.5+0.25*sin(vMailP.x*0.37)+0.25*sin(vMailP.y*0.53); if(vMailRetire<powder) discard;']),
-  '  vec3 rgb=clamp(abs(fract(vMailHue+vec3(0.0,0.66666667,0.33333333))*6.0-3.0)-1.0,0.0,1.0); gl_FragColor=vec4(mix(vec3(0.92),rgb,0.28)*vMailInk,1.0);',
-  '}'
-].join('\n'); }
-function ghostMailBuild(){
-  if(!GH_CHALK || !ML_WALLS || !roadWall || _ghostMailMesh) return;
-  const n=GH_MAIL_RESPONSE_MAX, p=new Float32Array(n*12), c=new Float32Array(n*8), a=new Float32Array(n*8), ix=new Uint16Array(n*6);
-  for(let i=0;i<n;i++){ const v=i*4,o=i*8,j=i*6; c.set([-1,-1,1,-1,1,1,-1,1],o); ix.set([v,v+1,v+2,v,v+2,v+3],j); }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.BufferAttribute(p,3).setUsage(THREE.DynamicDrawUsage));
-  g.setAttribute('aCorner',new THREE.BufferAttribute(c,2));
-  g.setAttribute('aMail',new THREE.BufferAttribute(a,2).setUsage(THREE.DynamicDrawUsage)); g.setIndex(new THREE.BufferAttribute(ix,1)); g.setDrawRange(0,0);
-  const U=roadWallMat.uniforms, mat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,depthTest:true,fog:false,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,
-    uniforms:{uNow:U.uNow,uArchN0:U.uArchN0,uMarkFocalPx:U.uMarkFocalPx,uWallSeed:U.uWallSeed,uBase:U.uBase,uA:U.uA,uW:U.uW,uP:U.uP,uBite:U.uBite,uTerrain:U.uTerrain,uTerrainBase:U.uTerrainBase,uHorizon:U.uHorizon},vertexShader:ghostMailVertexShader(),fragmentShader:ghostMailFragmentShader()});
-  _ghostMailGeometry=g; _ghostMailMesh=new THREE.Mesh(g,mat); _ghostMailMesh.frustumCulled=false; _ghostMailMesh.renderOrder=6.25; _ghostMailMesh.visible=false; _ghostMailMesh.onBeforeRender=roadWall.onBeforeRender; roadWall.add(_ghostMailMesh);
-}
-function ghostMailWallKind(b){
-  if(!GH_CHALK || !ML_WALLS) return 2;
-  if(roadTideAt(b).m===1) return 1;
-  return roadTideAt(b+ML_ARCH_EVERY).m===1 || roadTideAt(b-ML_ARCH_EVERY).m===1 || roadTideAt(b-2*ML_ARCH_EVERY).m===1?2:0;
-}
-function ghostMailPaint(rows){
-  if(!GH_CHALK || !ML_WALLS) return;
-  const n=Array.isArray(rows)?Math.min(rows.length,GH_MAIL_RESPONSE_MAX):0;
-  if(n && !_ghostMailMesh) ghostMailBuild();
-  if(!_ghostMailMesh) return;
-  const g=_ghostMailGeometry, p=g.attributes.position.array, a=g.attributes.aMail.array;
-  p.fill(0); a.fill(0); let count=0;
-  for(let i=0;i<n;i++){
-    const row=rows[i]; if(!row || !Number.isFinite(row.b) || !Number.isInteger(row.lane) || row.lane<0 || row.lane>3 || !Number.isInteger(row.sig) || row.sig<0 || row.sig>7) continue;
-    const x=GH_MARK_LANES[row.lane]*ML_WALL_DJ, kind=Number.isFinite(row.kind)?row.kind:ghostMailWallKind(row.b), hue=row.sig/8;
-    for(let q=0;q<4;q++){ const v=count*4+q; p[v*3]=row.b; p[v*3+1]=x; a[v*2]=hue; a[v*2+1]=kind; }
-    count++;
-  }
-  g.attributes.position.needsUpdate=true; g.attributes.aMail.needsUpdate=true; g.setDrawRange(0,count*6); _ghostMailMesh.visible=count>0;
-}
-let _ghostMailState=null;
-// Tonight's heard seconds and rendered beats are sampled together. The bounded prefetch history covers the relay's four-second deadline; decimation and frame interpolation are approximations, not a sub-frame grading clock.
-function ghostMailReset(r){
-  if(!GH_CHALK) return;
-  _ghostMailState=GH_SHARE?{ready:!_ghostToken,pending:[],assigned:[],clock:[[0,r]],t:0,r:r,bar:NaN}:null;
-  ghostMailPaint([]);
-}
-function ghostMailBeatAt(clock,t){
-  if(!clock.length) return 0;
-  if(t<=clock[0][0]) return clock[0][1];
-  for(let i=1;i<clock.length;i++){
-    const b=clock[i], a=clock[i-1];
-    if(t<=b[0]) return a[1]+(b[1]-a[1])*(b[0]>a[0]?(t-a[0])/(b[0]-a[0]):1);
-  }
-  return clock[clock.length-1][1];
-}
-function ghostMailRender(r){
-  if(!GH_CHALK) return;
-  const m=_ghostMailState; if(!m) return;
-  const shift=reduceMotion?Math.floor(r/ML_ARCH_EVERY)*ML_ARCH_EVERY:0;
-  const first=-ML_ARCH_BEHIND, last=first+(ML_WALL_N-1)*ML_ARCH_EVERY;
-  ghostMailPaint(m.assigned.map(row=>{
-    let b=row.b-shift;
-    if(reduceMotion && b>=first && b<=last) b=ghostMailNearestDoor(b,first,last);
-    return {b:b,lane:row.lane,sig:row.sig};
-  }));
 }
 })();
