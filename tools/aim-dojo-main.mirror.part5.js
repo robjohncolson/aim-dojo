@@ -9287,6 +9287,11 @@
 
 
 
+
+
+
+
+
 function ghostMailNearestDoor(b,first,last){
   if(first===undefined) first=(_ghostDoorOrigin+1)*ML_ARCH_EVERY;
   if(last===undefined) last=Infinity;

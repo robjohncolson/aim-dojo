@@ -5436,6 +5436,7 @@ function buildDrums(){
     try{ leadLp=new Tone.Filter(CHIP_LEAD?CFG.chip.leadLpHz:3800,'lowpass'); lead=new Tone.Synth({oscillator:CHIP_LEAD?{type:'pulse',width:dutyToWidth(CFG.chip.dutyFull)}:{type:'triangle'},envelope:{attack:0.004,decay:0.2,sustain:0.12,release:0.22}}).connect(leadLp.connect(CHIP_DRY?new Tone.Volume(-8).connect(drumBus):new Tone.FeedbackDelay({delayTime:'8n',feedback:0.18,wet:0.2}).connect(new Tone.Volume(-8).connect(drumBus)))); }catch(e){ lead=null; leadLp=null; }   // pulse duty carries tightness while the held filter stays at its safety cutoff; the off arm keeps the original triangle, 3800 Hz node and echo graph
     try{ tune=new Tone.Synth({oscillator:{type:'sine'},envelope:{attack:0.008,decay:0.18,sustain:0.08,release:0.28}}).connect(new Tone.Filter(5600,'lowpass').connect(CHIP_DRY?new Tone.Volume(-5).connect(drumBus):new Tone.FeedbackDelay({delayTime:'8n',feedback:0.12,wet:0.15}).connect(new Tone.Volume(-5).connect(drumBus)))); }catch(e){ tune=null; }   // HOOK melody (pass 3): sine + longer notes + light delay, sits ABOVE the arp bed; own voice so kills never cut the phrase
     }
+    if(typeof N64_TIER!=='undefined' && N64_TIER && pad && !(pad.maxPolyphony<=8)) pad.maxPolyphony=8;   // a chord plus one overlapping release. Tick and lead stay at 4. Full desktop keeps Tone's own cap so the piano graph fixture stays exact.
     drumsBuilt=true;
   }catch(e){ drumsBuilt=false; }
 }
@@ -5474,7 +5475,7 @@ function pianoContextAlign(){
   if(_pianoContext)return _pianoContext;
   const lib=window.Tone,previous=lib.getContext();
   const NativeContext=window.AudioContext||window.webkitAudioContext;
-  const native=new NativeContext({latencyHint:previous.latencyHint,sampleRate:previous.sampleRate});
+  const native=new NativeContext({latencyHint:previous.latencyHint||'interactive',sampleRate:previous.sampleRate});
   let candidate=null;
   try{
     candidate=new lib.Context({context:native,lookAhead:previous.lookAhead,updateInterval:previous.updateInterval,clockSource:previous.clockSource});
@@ -5568,7 +5569,10 @@ function initAudio(){
   if(!window.Tone){ toneReady=false; loadToneOnce().catch(()=>{}); applyAudioState(); return; }
   audioInit=true;
   try{
-    if(PIANO && CFG.pianoNativeContext)pianoContextAlign();
+    if(PIANO && CFG.pianoNativeContext){
+      const owned=pianoContextAlign();
+      if(owned && typeof owned.lookAhead==='number' && owned.lookAhead>0.05) owned.lookAhead=0.04;   // tighter than Tone's 0.1 s default. pianoContextAlign itself still copies the previous context, which the fixture locks at 0.1.
+    }
     Tone.start();
     rawCtx = (Tone.getContext && Tone.getContext().rawContext) ? Tone.getContext().rawContext : null;
     if(PIANO){
@@ -5594,6 +5598,7 @@ function initAudio(){
     try{ fireMuzzle=new Tone.NoiseSynth({noise:{type:'brown'},envelope:{attack:0.001,decay:0.04,sustain:0,release:0.02}}).connect(new Tone.Filter(1600,'lowpass').connect(new Tone.Volume(-13).toDestination())); }catch(e){ fireMuzzle=null; }   // soft muzzle thump (brown noise — not a harsh white crack)
     try{ firePluck=new Tone.Synth({oscillator:{type:'sine'},envelope:{attack:0.001,decay:0.07,sustain:0,release:0.03}}).connect(new Tone.Volume(-10).toDestination()); }catch(e){ firePluck=null; }   // in-key pluck so the launch sits with the song
     }
+    if(typeof N64_TIER!=='undefined' && N64_TIER && chordSynth && !(chordSynth.maxPolyphony<=8)) chordSynth.maxPolyphony=8;
     toneReady=true;
   }catch(e){ toneReady=false; audioInit=false; }
   applyAudioState();
