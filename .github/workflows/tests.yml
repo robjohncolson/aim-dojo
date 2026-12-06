@@ -12,7 +12,11 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      # chip-graph.js runs `git show 589c3db:aim-dojo-main.js`. Depth 1 does not contain that commit.
+      # Windows images set core.autocrlf=true, so the suite's exact source
+      # asserts see CRLF. chip-graph.js also needs commit 589c3db, which a
+      # depth-1 checkout does not contain. Set LF before checkout.
+      - name: Keep checkout line endings as LF
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
