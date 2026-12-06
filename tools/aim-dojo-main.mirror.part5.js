@@ -9284,46 +9284,69 @@
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+function ghostMailNearestDoor(b,first,last){
+  if(first===undefined) first=(_ghostDoorOrigin+1)*ML_ARCH_EVERY;
+  if(last===undefined) last=Infinity;
+  for(let step=0;step<=ML_ARCH_N;step++){
+    const ahead=b+step*ML_ARCH_EVERY, behind=b-step*ML_ARCH_EVERY;
+    if(ahead<=last && ghostMailWallKind(ahead)<1.5) return ahead;
+    if(behind>=first && ghostMailWallKind(behind)<1.5) return behind;
+  }
+  return b;
+}
+function ghostMailAdvance(r,t){
+  if(!GH_CHALK || !GH_SHARE || !_ghostMailState || !Number.isFinite(r)) return;
+  const m=_ghostMailState; if(t===undefined) t=ghostRoadTime();
+  if(!Number.isFinite(t) || t<m.t) return;
+  const bar=Math.floor(r/ML_ARCH_EVERY); let changed=false;
+  if(!m.ready || m.pending.length){
+    const clock=m.clock, last=clock[clock.length-1];
+    if(t===last[0]) last[1]=r;
+    else{
+      if(clock.length>=256){ let n=1; for(let i=2;i<clock.length-1;i+=2) clock[n++]=clock[i]; clock[n++]=last; clock.length=n; }
+      clock.push([t,r]);
+    }
+    while(m.pending.length && m.pending[0][0]<=t){
+      const row=m.pending.shift(), beat=ghostMailBeatAt(clock,row[0]);
+      const b=Math.max((_ghostDoorOrigin+1)*ML_ARCH_EVERY,(Math.floor(beat/ML_ARCH_EVERY)+1)*ML_ARCH_EVERY);
+      m.assigned.push({b:reduceMotion?b:ghostMailNearestDoor(b),lane:row[1],sig:row[2]}); changed=true;   // nearest real door, ties forward; the still road defers this choice to its pinned physical stations
+    }
+    if(m.ready){ clock[0]=[t,r]; clock.length=1; }
+  }
+  m.t=t; m.r=r;
+  if(changed || (bar!==m.bar && m.assigned.length)) ghostMailRender(r);
+  m.bar=bar;
+}
+function ghostMailArrive(rows){
+  if(!GH_CHALK || !GH_SHARE || !_ghostMailState) return;
+  const m=_ghostMailState;
+  if(m.ready) return;
+  m.ready=true; m.pending=rows.map(row=>row.slice()).sort((a,b)=>a[0]-b[0]);
+  ghostMailAdvance(m.r,m.t);
+  m.clock[0]=[m.t,m.r]; m.clock.length=1;
+}
+function ghostOwnLoad(){
+  _ghostOwn=null; _ghostLocalMailCount=0; _ghostLocalMailSpoken=false;
+  if(!GH_RECORD) return null;
+  let raw=''; try{ raw=localStorage.getItem(GH_STORE_KEY)||''; }catch(e){ return null; }
+  if(!raw || raw.length>GH_MAX_BYTES) return null;
+  try{
+    const value=JSON.parse(raw), legacy=ghostArtifactValid(value);
+    if(legacy) return _ghostOwn=legacy;
+    const wrapper=ghostWrapperValid(value); if(!wrapper) return null;
+    _ghostLocalMailCount=wrapper.mail.length; return _ghostOwn=wrapper.ghost;
+  }catch(e){ return null; }
+}
+function ghostLocalMailLine(){
+  if(GH_SHARE && _ghostMailRows && _ghostMailRows.length>0) return ghostVisitorMailLine();
+  if(_ghostLocalMailSpoken || _ghostLocalMailCount<1) return '';
+  _ghostLocalMailSpoken=true;
+  return TF('ghostGiftMail','you reached back · {n} notes caught',{n:_ghostLocalMailCount});
+}
+function ghostMoonSigil(bucket){
+  if(!Number.isInteger(bucket) || bucket<0 || bucket>7) return '';
+  const at=bucket*GH_SIGIL_CODE_UNITS; return GH_MOON_SIGILS.slice(at,at+GH_SIGIL_CODE_UNITS);
+}
 function ghostVisitorMailLine(){
   if(!GH_SHARE || _ghostMailSpoken || !_ghostMailRows || _ghostMailRows.length<1) return '';
   const sigils=[]; let seen=0;

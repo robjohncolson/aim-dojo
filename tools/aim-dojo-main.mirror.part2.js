@@ -1608,6 +1608,7 @@
 
 
 
+
 function buildRoadArches(){
   if(!ML_NAVE){
   /* THE RAIL-SPLIT ARCHES, THE MERCY RING AND THE REFLECTIONS — ONE indexed mesh, ONE draw call, built ONCE (SPEC §4).
@@ -2308,6 +2309,25 @@ function roadArchFill(n0){
   if(ML_DUST_N>0) buildRoadDust();                                        // …and the sixteenth carrier riding the surface. Not built at all on LOW, with archOn:false-style silence: ML_DUST_N is 0 there and this line never runs
   if(ML_MERCY_INVERSE&&roadDust) roadDust.renderOrder=7;                  // the depth guard at 5.5 protects the nearer deck, the pane follows at 6, and additive dust at 7 stays normal-coloured; below-deck motes may fail against the accepted new deck depth
 })();
+function n64GlowTex(){
+  if(n64GlowTex.tex) return n64GlowTex.tex;
+  const c=document.createElement('canvas'); c.width=c.height=32; const g=c.getContext('2d');
+  const grd=g.createRadialGradient(16,16,1,16,16,16);
+  grd.addColorStop(0,'rgba(255,255,255,1)'); grd.addColorStop(0.28,'rgba(255,214,160,0.72)'); grd.addColorStop(1,'rgba(255,170,70,0)');
+  g.fillStyle=grd; g.fillRect(0,0,32,32);
+  const t=new THREE.CanvasTexture(c); t.magFilter=THREE.NearestFilter; t.minFilter=THREE.NearestFilter; t.generateMipmaps=false;
+  n64GlowTex.tex=t; return t;
+}
+function applyN64RoadLook(){
+  if(!N64_TIER) return;
+  const tex=n64GlowTex();
+  const cast=o=>{ if(o&&o.layers) o.layers.enable(1); };
+  cast(roadArch); cast(roadArchAccent); cast(roadWallAccent); cast(roadDust);
+  const pointFS='uniform sampler2D uSprite; varying float vA; void main(){ if(vA<=0.003) discard; vec4 s=texture2D(uSprite, gl_PointCoord); float a=s.a*vA; if(a<=0.003) discard; gl_FragColor=vec4(s.rgb*a,a); }';
+  if(roadWallAccentMat){ roadWallAccentMat.uniforms.uSprite={value:tex}; roadWallAccentMat.fragmentShader=pointFS; roadWallAccentMat.needsUpdate=true; }
+  if(roadDustMat){ roadDustMat.uniforms.uSprite={value:tex}; roadDustMat.fragmentShader='uniform sampler2D uSprite; uniform vec3 uCol; varying float vA; void main(){ vec4 s=texture2D(uSprite, gl_PointCoord); float a=s.a*vA; if(a<=0.004) discard; gl_FragColor=vec4(uCol*a,a); }'; roadDustMat.needsUpdate=true; }
+}
+applyN64RoadLook();
 function roadHideOldFloor(){
   // THE ROAD SUBSUMES THE OLD FLOOR: two floors on screen is two clocks. The checker, the night lattice and its halo go
   // invisible (never deleted — the kill-switch restores them, and updateSky rewrites all three every tick, so this is a
@@ -2644,10 +2664,11 @@ const mirrorCam=new THREE.PerspectiveCamera(); mirrorCam.matrixAutoUpdate=false;
 const REFL_M=new THREE.Matrix4().makeScale(1,-1,1);          // reflect about the floor plane y=0
 const REFL_FLIP_X=new THREE.Matrix4().makeScale(-1,1,1);      // …and reverse the mirror camera's LOCAL x so its frame is a proper rotation again (det (−1)·(−1)=+1). A det<0 camera flips every triangle's screen winding, and r128 only compensates winding per OBJECT (frontFaceCW = object.matrixWorld.determinant()<0), so the BackSide skyDome/milkyShell were culled out of the mirror entirely — the floor reflected the flat scene.background instead of the dome (verified: RT pixel stats identical to dome.visible=false). Rigid camera + the x-flipped RT sample in the floor shader (index.html:1539) = the same planar mirror, with culling correct.
 const REFL_SCALE = MOBILE ? 0.22 : 0.28, REFL_INTERVAL = MOBILE ? 1/6 : 1/8, REFL_IDLE_INTERVAL = 1/3;
-let reflResDirty=true, lastReflT=-999, reflectionPending=false;
+let reflResDirty=true, lastReflT=-999, reflectionPending=false, n64ReflFlip=false;
 function sizeRefl(){
   const pr=renderer.getPixelRatio();
-  reflRT.setSize(Math.max(2,Math.round(viewW*pr*REFL_SCALE)), Math.max(2,Math.round(viewH*pr*REFL_SCALE)));
+  const scale=N64_TIER?0.25:REFL_SCALE;
+  reflRT.setSize(Math.max(2,Math.round(viewW*pr*scale)), Math.max(2,Math.round(viewH*pr*scale)));
   reflResDirty=true; lastReflT=-999;   // setSize disposes the RT's texture → it reads black until the next mirror pass; -999 makes renderReflection re-render on the very next sky tick instead of up to 125 ms (idle: 333 ms) later, so an adaptive-DPR step or a resize can't blink the far floor's reflection
 }
 sizeRefl();
@@ -2669,14 +2690,16 @@ function syncReflUniformSize(){
 function renderReflection(){
   if(!renderFrameDue){ reflectionPending=true; return; }
   reflectionPending=false;   // sky updates can fall between draws on high-refresh screens
-  if(LOW) return;   // LOW: skip the entire second scene render (the mirror sky) — the biggest single GPU saving; uMirN=1e6 above makes the floor ignore the (unrendered) reflection RT and just fade to fog
-  if(skyT-lastReflT<(state.running?REFL_INTERVAL:REFL_IDLE_INTERVAL)) return;
+  if(LOW && !N64_TIER) return;   // LOW still skips the mirror. The N64 tier keeps it: quarter-res, every other frame, layer 1 only.
+  if(N64_TIER){ n64ReflFlip=!n64ReflFlip; if(!n64ReflFlip) return; }
+  else if(skyT-lastReflT<(state.running?REFL_INTERVAL:REFL_IDLE_INTERVAL)) return;
   lastReflT=skyT;
   camera.updateMatrixWorld();
   mirrorCam.projectionMatrix.copy(camera.projectionMatrix);
   mirrorCam.matrixWorld.multiplyMatrices(REFL_M, camera.matrixWorld).multiply(REFL_FLIP_X); mirrorCam.matrixWorldNeedsUpdate=false;   // S·M·Fx: mirrored eye + mirrored view, local x reversed → det +1 (winding stays right; the floor shader un-flips x when it samples)
   mirrorCam.matrixWorldInverse.copy(mirrorCam.matrixWorld).invert();
   mirrorCam.layers.set(1);
+  if(N64_TIER){ for(let i=0;i<targets.length;i++){ const tg=targets[i]; if(!tg) continue; if(tg.mesh&&tg.mesh.layers) tg.mesh.layers.enable(1); if(tg.shell&&tg.shell.layers) tg.shell.layers.enable(1); } }
   const prev=renderer.getRenderTarget();
   renderer.setRenderTarget(reflRT); renderer.render(scene, mirrorCam); renderer.setRenderTarget(prev);
 }
@@ -3962,37 +3985,5 @@ function _lsnScreenPx(worldPos){   // px distance from the reticle (screen centr
   _lsnP.copy(worldPos).sub(camera.position); if(_lsnP.dot(_lsnDir2)<=0) return 1e9;
   _lsnP.copy(worldPos).project(camera);
   return Math.hypot(_lsnP.x*0.5*viewW, _lsnP.y*0.5*viewH);
-}
-function _lsnOrbBlocksSky(){   // true only if the aim ray pierces an Echo or its disc covers the reticle (never Listen "through" a sphere). The old combatPx near-miss clause is GONE (2026-07-26): star-bound spawns put Echoes ON the zodiac band, so near-miss priority made held-E selection nearly impossible — and held-E is already an explicit sky gesture, so only a truly covering orb should win. THE BLOCK IS THE SILHOUETTE (1.4): both pads are now skim margins, not authority — the test answers "is this Echo actually in front of the star", and the ONLY reason it is not a bare ray–sphere test is that an orb one pixel off the reticle should not be shot through.
-  // 1) ray–sphere (pad = a thin skim margin on the true radius)  2) projected disc + pxPad (0 by default, so the disc IS the drawn disc)
-  camera.getWorldDirection(_lsnDir2);
-  const halfFovY=0.5*(camera.fov||95)*Math.PI/180, tanHalf=Math.tan(halfFovY)||0.5;
-  const pad=CFG.skyListen.orbBlockPad!=null?CFG.skyListen.orbBlockPad:1.15;
-  const pxPad=CFG.skyListen.orbBlockPx!=null?CFG.skyListen.orbBlockPx:0;
-  for(const tg of targets){
-    if(!tg || tg.dead || !tg.mesh) continue;
-    _lsnP.copy(tg.mesh.position).sub(camera.position);
-    const along=_lsnP.dot(_lsnDir2); if(along<=0.05) continue;   // behind / on camera
-    const wr=Math.max(0.25, (tg.radius||0.45)*(tg.sc!=null?tg.sc:1))*pad;
-    const perpSq=_lsnP.lengthSq()-along*along;
-    if(perpSq<=wr*wr) return true;   // aim ray pierces (or skims) the orb volume
-    const scrR=(wr/along)/tanHalf*(viewH*0.5)+pxPad;
-    const scr=_lsnScreenPx(tg.mesh.position);
-    if(scr<scrR) return true;   // disc covers reticle (combatPx near-miss clause removed — see function comment)
-  }
-  return false;
-}
-function pickCelestial(){   // priority: transit body within bodyPx, else sign within signPx; dojo horizon-culls, temple investigates the full sphere. Caller already ensured no orb blocks.
-  const CL=CFG.skyListen; let best=null, bestD=CL.bodyPx;
-  const openSphere=templeActive;   // only temple investigation can select nocturnal bodies underfoot
-  for(const id in _lsnMeta.bodies){ const b=_lsnMeta.bodies[id]; if(!b.pos) continue;
-    _lsnW.copy(b.pos).applyQuaternion(skySphere.quaternion); if(!openSphere && _lsnW.y<HZ_HI) continue;
-    const d=_lsnScreenPx(_lsnW); if(d<bestD){ bestD=d; best={kind:'body', id:id, meta:b, world:_lsnW.clone()}; } }
-  if(best) return best;
-  bestD=CL.signPx;
-  for(const id in _lsnMeta.signs){ const s=_lsnMeta.signs[id];
-    _lsnW.copy(s.pos).applyQuaternion(skySphere.quaternion); if(!openSphere && _lsnW.y<HZ_HI) continue;
-    const d=_lsnScreenPx(_lsnW); if(d<bestD){ bestD=d; best={kind:'sign', id:id, meta:s, world:_lsnW.clone()}; } }
-  return best;
 }
 })();

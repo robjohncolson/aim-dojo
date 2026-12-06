@@ -376,6 +376,7 @@ const _budgetPref=(()=>{ try{return localStorage.getItem('aimdojo.performance');
 const _framePref=(()=>{ try{return localStorage.getItem('aimdojo.renderFps');}catch(e){return null;} })();
 const DEVICE_BUDGET=DEVICE_BUDGET_API.resolve({search:location.search,preference:_budgetPref,framePreference:_framePref,mobile:MOBILE,weak:WEAK,cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,saveData:!!(navigator.connection&&navigator.connection.saveData)});
 const PIANO_PANNING=DEVICE_BUDGET.panningModel;
+const N64_TIER=DEVICE_BUDGET.lean||DEVICE_BUDGET.mode==='potato';   // Parcel 2A: quarter-res reflection and baked point glow. potato is added in Parcel 5; desktop auto stays on the full shaders.
 let renderFps=DEVICE_BUDGET.renderFps, renderFrameDue=true;
 const renderGate=DEVICE_BUDGET_API.createRenderGate(renderFps);
 /* ========================= SKY MODE (personal planetarium — SPEC_PERSONAL_PLANETARIUM.md, Parcel B) =========================
@@ -853,7 +854,7 @@ function makeGridGlowTex(){   // GLOW: one 2m grid cell — white core lines + p
     sh.uniforms.uBeatCol={value:new THREE.Color(0,0,0)}; sh.uniforms.uBeatAmt={value:0};   // WASD floor beat-tint (luminance-weighted so the light tiles take the colour)
     let head='uniform vec3 uBeatCol; uniform float uBeatAmt;\n';
     let tail=' gl_FragColor.rgb=mix(gl_FragColor.rgb, gl_FragColor.rgb*uBeatCol, uBeatAmt);\n';   // multiplicative beat-tint: bright tiles take the key hue (dark tiles stay dark) -> visible in daylight, not pastel
-    if(!LOW){
+    if(!LOW || N64_TIER){
       sh.uniforms.uMirN={value:18}; sh.uniforms.uMirF={value:140};
       sh.uniforms.uRefl={value:reflRT.texture}; sh.uniforms.uRes={value:new THREE.Vector2(2,2)};
       sh.vertexShader='varying float vMirD;\n'+sh.vertexShader.replace('#include <fog_vertex>','#include <fog_vertex>\n vMirD=-mvPosition.z;');
