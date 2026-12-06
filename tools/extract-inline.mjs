@@ -19,8 +19,11 @@ import { fileURLToPath } from 'node:url';
 const MAX_PART_CHARS = 250000; // live-code chars per part — comfortably inside the parser budget
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const src = readFileSync(join(root, 'index.html'), 'utf8');
-const mainSrc = readFileSync(join(root, 'aim-dojo-main.js'), 'utf8');
+// Windows CI checks these out as CRLF. A trailing CR counts toward the 250k
+// split budget and moves later mirror cuts, so the freshness diff fails.
+// Strip CR before splitting; line numbers stay anchored on LF.
+const src = readFileSync(join(root, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
+const mainSrc = readFileSync(join(root, 'aim-dojo-main.js'), 'utf8').replace(/\r\n/g, '\n');
 
 // Blank everything (newlines preserved, UTF-16 code units so regex offsets align),
 // then copy inline-JS spans back verbatim.
