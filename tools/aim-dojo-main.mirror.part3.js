@@ -5400,6 +5400,118 @@ function scheduleReverbBuild(delay){
   if(window.requestIdleCallback && !state.running) window.requestIdleCallback(run,{timeout:delay||1600});
   else setTimeout(run, delay||1200);
 }
+/* Parcel 3B. Dry Opus notes replace the piano FM graph on the N64 tier only.
+   One file per pitch, velocity as a GainNode (this FM patch scales linearly, so breathy-to-full stays continuous).
+   The buffer enters the synth's own volume node: the live filter, delay, reverb and HRTF panner still shape it.
+   Chorus stays on the live synth because its release is rewritten while the note is held. ?piano=0 stays live.
+   Decoding is idle. Until a buffer is ready the original trigger runs, so the first click never waits. */
+let _n64Map=null, _n64Meta=null, _n64Ready=false, _n64Loads=0, _n64Live=[];
+function n64PitchKey(freq){
+  const f=+freq;
+  if(!(f>0)) return '';
+  return (Math.round(f*100)/100).toFixed(2);
+}
+function n64Inject(voice){
+  const node=voice && voice.output && voice.output.input && voice.output.input.input;
+  return node && typeof node.connect==='function' ? node : null;
+}
+function n64EnsureLoad(){
+  if(_n64Ready || _n64Loads) return;
+  const ctx=(typeof Tone!=='undefined' && Tone.getContext && Tone.getContext().rawContext) || null;
+  if(!ctx || typeof fetch!=='function' || typeof ctx.decodeAudioData!=='function') return;
+  _n64Loads=1;
+  fetch('assets/audio/manifest.json').then(r=>{ if(!r.ok) throw new Error('bake manifest'); return r.json(); }).then(man=>{
+    const jobs=[], voices=man && man.voices || {};
+    for(const timbre in voices){
+      const files=voices[timbre] && voices[timbre].files;
+      for(const pitch in files) jobs.push(['assets/audio/'+files[pitch], timbre+'|'+pitch]);
+    }
+    const map=new Map();
+    let cursor=0;
+    const pump=()=>{
+      if(cursor>=jobs.length){ _n64Map=map; _n64Meta=man; _n64Ready=map.size>0; return; }
+      const batch=jobs.slice(cursor, cursor+=4);
+      Promise.all(batch.map(([url,key])=>fetch(url).then(r=>{ if(!r.ok) throw new Error(url); return r.arrayBuffer(); }).then(ab=>ctx.decodeAudioData(ab.slice(0))).then(buf=>{ map.set(key, buf); }).catch(()=>{}))).then(pump);
+    };
+    pump();
+  }).catch(()=>{ _n64Loads=0; });
+}
+function n64DurSec(dur){
+  if(typeof dur==='number' && isFinite(dur)) return dur>0.02?dur:0.02;
+  try{ const s=Tone.Time(dur).toSeconds(); if(s>0.02) return s; }catch(e){}
+  return 0;
+}
+function n64PlayOne(voice, timbre, freq, dur, when, vel){
+  const key=n64PitchKey(freq);
+  const buf=_n64Map && _n64Map.get(timbre+'|'+key);
+  const node=n64Inject(voice);
+  if(!buf || !node) return false;
+  const meta=(_n64Meta && _n64Meta.voices && _n64Meta.voices[timbre]) || {};
+  const trim=+meta.trimSec || +_n64Meta.trimSec || 0;
+  const gate=+meta.gateSec || buf.duration;
+  const ctx=node.context;
+  const src=ctx.createBufferSource();
+  const g=ctx.createGain();
+  const v=typeof vel==='number' && vel>0 ? vel : 1;
+  let at=typeof when==='number' && isFinite(when) ? when : ctx.currentTime;
+  if(at<ctx.currentTime) at=ctx.currentTime;
+  src.buffer=buf; src.connect(g); g.connect(node);
+  g.gain.setValueAtTime(v, at);
+  const durSec=n64DurSec(dur);
+  if(durSec>0 && durSec<gate-0.001){
+    const fade=Math.min(0.025, Math.max(0.01, durSec*0.3));
+    const cut=at+durSec;
+    g.gain.setValueAtTime(v, Math.max(at, cut-fade));
+    g.gain.linearRampToValueAtTime(0.0001, cut);
+    src.stop(cut+0.01);
+  }
+  src.onended=()=>{ try{ src.disconnect(); g.disconnect(); }catch(e){} };
+  src.start(at, trim>0?trim:0);
+  _n64Live.push({src:src, g:g});
+  const now=ctx.currentTime;
+  while(_n64Live.length>16){
+    const old=_n64Live.shift();
+    try{
+      old.g.gain.cancelScheduledValues(now);
+      old.g.gain.setValueAtTime(Math.max(0.0001, old.g.gain.value), now);
+      old.g.gain.linearRampToValueAtTime(0.0001, now+0.015);
+      old.src.stop(now+0.02);
+    }catch(e){}
+  }
+  return true;
+}
+function n64PlayBaked(voice, timbre, note, dur, time, vel){
+  if(!_n64Ready) return false;
+  if(typeof vel==='number' && !(vel>0)) return true;
+  const notes=Array.isArray(note)?note:[note];
+  if(!notes.length) return false;
+  for(let i=0;i<notes.length;i++){
+    const key=n64PitchKey(notes[i]);
+    if(!key || !_n64Map.get(timbre+'|'+key)) return false;
+  }
+  let started=0;
+  for(let i=0;i<notes.length;i++){
+    if(!n64PlayOne(voice, timbre, notes[i], dur, time, vel)) return started>0;
+    started++;
+  }
+  return true;
+}
+function n64WrapVoice(voice, timbre){
+  if(!voice || voice._n64Timbre || typeof voice.triggerAttackRelease!=='function') return;
+  const orig=voice.triggerAttackRelease.bind(voice);
+  voice._n64Timbre=timbre;
+  voice.triggerAttackRelease=function(note, dur, time, vel){
+    try{ if(n64PlayBaked(voice, timbre, note, dur, time, vel)) return; }catch(e){}
+    return orig(note, dur, time, vel);
+  };
+  n64EnsureLoad();
+}
+function n64ArmBakedVoices(){
+  if(typeof N64_TIER==='undefined' || !N64_TIER || typeof PIANO==='undefined' || !PIANO) return;
+  n64WrapVoice(tick,'fm'); n64WrapVoice(bass,'fm'); n64WrapVoice(arp,'fm'); n64WrapVoice(tapSynth,'fm');
+  n64WrapVoice(pad,'fm'); n64WrapVoice(lead,'fm'); n64WrapVoice(tune,'fm');
+  n64WrapVoice(pianoSfx,'fm'); n64WrapVoice(chordSynth,'fm');
+}
 function buildDrums(){
   if(drumsBuilt || !toneReady) return;
   try{
@@ -5437,6 +5549,7 @@ function buildDrums(){
     try{ tune=new Tone.Synth({oscillator:{type:'sine'},envelope:{attack:0.008,decay:0.18,sustain:0.08,release:0.28}}).connect(new Tone.Filter(5600,'lowpass').connect(CHIP_DRY?new Tone.Volume(-5).connect(drumBus):new Tone.FeedbackDelay({delayTime:'8n',feedback:0.12,wet:0.15}).connect(new Tone.Volume(-5).connect(drumBus)))); }catch(e){ tune=null; }   // HOOK melody (pass 3): sine + longer notes + light delay, sits ABOVE the arp bed; own voice so kills never cut the phrase
     }
     if(typeof N64_TIER!=='undefined' && N64_TIER && pad && !(pad.maxPolyphony<=8)) pad.maxPolyphony=8;   // a chord plus one overlapping release. Tick and lead stay at 4. Full desktop keeps Tone's own cap so the piano graph fixture stays exact.
+    if(typeof N64_TIER!=='undefined' && N64_TIER) n64ArmBakedVoices();
     drumsBuilt=true;
   }catch(e){ drumsBuilt=false; }
 }
@@ -5599,6 +5712,7 @@ function initAudio(){
     try{ firePluck=new Tone.Synth({oscillator:{type:'sine'},envelope:{attack:0.001,decay:0.07,sustain:0,release:0.03}}).connect(new Tone.Volume(-10).toDestination()); }catch(e){ firePluck=null; }   // in-key pluck so the launch sits with the song
     }
     if(typeof N64_TIER!=='undefined' && N64_TIER && chordSynth && !(chordSynth.maxPolyphony<=8)) chordSynth.maxPolyphony=8;
+    if(typeof N64_TIER!=='undefined' && N64_TIER) n64ArmBakedVoices();
     toneReady=true;
   }catch(e){ toneReady=false; audioInit=false; }
   applyAudioState();
@@ -6168,6 +6282,7 @@ function pianoFieldBuild(F,ctx){
       panner.panningModel=PIANO_PANNING;panner.refDistance=8;panner.rolloffFactor=0.25;panner.distanceModel='inverse';panner.maxDistance=120;   // ?panning=equalpower is an explicit spatial-audio comparison; default remains HRTF
       const patch=pianoPatch();patch.envelope={...patch.envelope,decay:CFG.piano.orbDecay,sustain:CFG.piano.orbSustain,release:CFG.piano.orbRelease};   // keep the accepted hammer and harmonics, with time for the sphere's string to ring
       v.osc=new Tone.FMSynth({...patch,context:F.toneContext});v.osc.connect(gain);gain.connect(panner);panner.connect(listener.getInput());
+      if(typeof N64_TIER!=='undefined' && N64_TIER) n64WrapVoice(v.osc,'fm-orb');
     }
     F.ctx=ctx;F.voices=built;return true;
   }catch(e){for(const v of built){try{if(v.osc)v.osc.dispose();v.gain.disconnect();v.panner.disconnect();}catch(ignore){}}return false;}
@@ -6760,71 +6875,5 @@ function dealLine(){
   if(ph<0) return '';
   const pl=_deal.planet?T('dealUp'+_deal.planet, DEAL_UP_EN[_deal.planet]):'';
   return '✦ '+T('bowMoon'+ph, BOW_MOON_EN[ph])+' · '+(pl?pl+' · ':'')+T('dealRule'+ph, DEAL_RULE_EN[ph]);
-}
-function dealPairSpawn(){
-  // WANING GIBBOUS only, and it owns the WHOLE spawn moment on that night: the pair is decided BEFORE the primary is
-  // built, because both members have to be plain Echoes and a kind cannot be taken back once it has moved an orb.
-  // Both members are NORMAL orbs — no new kind, no new law: each takes the same beat-quantized distance draw every
-  // Echo takes, and the only thing the pair does is steer the companion onto a DIFFERENT subdivision than its primary
-  // (see _dealPairK in beatSpawnDist), so the two ask for two different release moments that LAND on one beat. That
-  // is a chord volley you can plan, built entirely out of the distance-is-syncopation law the game already runs on.
-  // WHY KIND 0 IS PINNED (1.1): gold overrides the orb's POSITION by goldDistMul after the distance is drawn, which
-  // silently divorces that member's real flight time from the k it was chosen for — the shared landable beat, the one
-  // thing the rule promises, would be gone. Speed's shortened life and the mover's faster drift break the same promise
-  // more gently. So a dealt pair is pure volley material and takes no kind override at all; the rest of the field's
-  // kind rolls are untouched. The roll is still SPENT (the ternary below discards it) so a pairs night's spawn costs
-  // exactly the draws every other night's spawn costs — the phase's extra draws stay confined to the pair roll here
-  // and the companion's own spawn, which an ACTIVE phase rule is allowed to spend on its own nights (1.1).
-  if(_deal.pairChance<=0 || !state.running || templeActive || trainMode){ spawnRhythmOrb(); return; }   // defence in depth: the call site already read the raw boolean and the chance, so this is the ordinary spawn on any night that reaches it anyway
-  if(rnd()>=_deal.pairChance){ spawnRhythmOrb(); return; }   // an unpaired beat on a pairs night is an ordinary beat, kind roll and all
-  _dealPairing=true;
-  try{
-    spawnRhythmOrb();          // the PRIMARY, pinned plain
-    _dealPairK=_beatSpawnK;    // its FINAL k, latched by the spawn that just returned (the tank's close re-draw included)
-    spawnRhythmOrb();          // the COMPANION, pinned plain and steered onto a different subdivision
-  }finally{ _dealPairK=-1; _dealPairing=false; }   // cleared whatever happens, so a throw can never leave a stale pairing to steer — or silence the kind of — an unrelated Echo
-}
-function dealWind(){
-  // The two waxing phases deal the shipped wind system ON — same clouds, same ballistics, same HUD, nothing new.
-  // The direction and strength are SEEDED FROM THE LOCAL DATE, not from Math.random: the deal must be the same on
-  // every device under the same sky, and (just as load-bearing) the opt-in path's two Math.random draws must not
-  // appear on a night nobody opted in — rnd() IS Math.random in free play, so spending two here would shift the
-  // spawn stream against a deal.on:false build.
-  const d=new Date(), key=(d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate())|0;
-  let x=Math.imul(key^0x9e3779b9,0x21f0aaad); x^=x>>>15; x=Math.imul(x,0x735a2d97); x^=x>>>15;
-  const a=((x>>>0)/4294967296)*Math.PI*2;
-  x=Math.imul(x^0x85ebca6b,0xc2b2ae35); x^=x>>>13;
-  const m=(CFG.windMin+((x>>>0)/4294967296)*(CFG.windMax-CFG.windMin))*_deal.windMul;
-  windX=Math.cos(a)*m; windZ=Math.sin(a)*m;
-}
-/* ---- SENSEI'S ONE QUESTION (wave 4, parcel L) ----
-   THE BOW's ledger is already the whole instrument: one {errMs,k} per scoring arrival, where k is the subdivision of
-   LEAD that Echo was spawned for. Bin the ledger by k — NEAR (≤4 sixteenths) · MID (5-8) · FAR (≥9) — and a night can
-   answer exactly one question: at which distance does this player consistently arrive off the beat, and which way?
-   That answer replaces the Bow's sky fact (never joins it), is persisted, and while it is fresh it bends the opening
-   swells' k choice toward the weak lead — WEIGHTS on the single draw beatSpawnDist already takes, so the stream is
-   unchanged draw for draw. Nothing here is announced, counted, compared to yesterday, or scored: it is an observation
-   with a two-night cooldown, and its only other expression is a night that happens to ask more of the lead you lean on.
-   Everything below rests inert with sensei.on:false, in the trainer, and in the Temple. */
-const SENSEI_KEY='aimdojo.sensei';
-const SENSEI_BINS=['near','mid','far'];   // the ONLY bin names storage may carry (indexOf IS the validator) — and the second half of every line key
-const SENSEI_DIRS=['early','late'];       // …and the only two directions, index-aligned with dir 0=early (mean arrival BEFORE the beat) / 1=late
-const SENSEI_LINE_EN=['YOUR LINKS MEET THE NEAR ECHOES EARLY · LET THEM COME TO YOU','YOUR LINKS FIND THE MIDDLE ECHOES EARLY · HOLD ONE BREATH','YOUR LINKS REACH THE FAR ECHOES EARLY · LET THEM BREATHE',
-  'YOUR LINKS MEET THE NEAR ECHOES LATE · THEY ARE ALREADY THERE','YOUR LINKS FIND THE MIDDLE ECHOES LATE · SEND ONE BREATH SOONER','YOUR LINKS REACH THE FAR ECHOES LATE · THE LONG LEAD ASKS FOR MORE'];   // index = dir*3 + bin. Six observations and no seventh: each names WHERE and WHICH WAY, then offers one breath of advice. No number, no count, no verdict, and nothing about a night that already happened
-let _senseiPrev=null;   // the last stored observation {bin,dir} while it is still fresh — the ONLY thing the cooldown reads (a record older than freshHours is not "last time" and is forgotten for every purpose at once)
-let _senseiWeak=-1;     // the lead bin this run's opening swells drill, or -1 for a neutral night — written once at resetSession, read only through senseiWeightLive()
-function senseiReset(){ _senseiPrev=null; _senseiWeak=-1; }
-function senseiBin(k){ return k<1 ? -1 : (k<=4 ? 0 : (k<=8 ? 1 : 2)); }   // k 0 = the unquantized cube-root fallback distance: it encodes no lead at all, so it is not evidence about one
-const SENSEI_INT_RE=/^-?[0-9]+$/;   // THE WHOLE GRAMMAR for a number that arrived as text: an optional minus and decimal digits. No '+1', no '1.0', no '1e3', no '0x10', no ' ' — those are not how this build writes a number, so they are not numbers here
-function senseiNum(v){
-  // 1.2 — THE ONE NUMERIC GATE for this envelope, and the fix for a real hole: `+o.n` said 1 to `true`, to `[1]` and
-  // to `["2"]`, so three values that could not possibly have been written by senseiSave sailed through every check
-  // behind it. Coercion is not validation. A NUMBER is admitted when it is finite; a STRING only when it spells a
-  // plain decimal integer (a numeric string that really is a count is still a count). Booleans, arrays, objects,
-  // null, undefined and functions are null here — and a null rejects the WHOLE record, silently, at the call site.
-  if(typeof v==='number') return isFinite(v)?v:null;
-  if(typeof v!=='string') return null;
-  const s=v.trim(); if(!SENSEI_INT_RE.test(s)) return null;
-  const x=+s; return isFinite(x)?x:null;   // a 400-digit integer parses to Infinity, and Infinity is not a count
 }
 })();
