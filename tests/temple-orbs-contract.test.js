@@ -51,7 +51,7 @@ test("CFG.skyMaps is a flat literal with the spec keys", () => {
 });
 
 test("sky-maps.js module is included and consumed with graceful fallback", () => {
-  assert.match(html, /<script src="sky-maps\.js"><\/script>/);
+  assert.match(html, /<script defer src="sky-maps\.js"><\/script>/);
   assert.match(html, /const SKY_MAPS\s*=\s*window\.AimDojoSkyMaps\s*\|\|\s*null/);
 });
 

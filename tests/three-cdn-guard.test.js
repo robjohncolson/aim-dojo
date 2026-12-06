@@ -7,7 +7,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const { sourceText: html } = require("./source.js");
-const THREE_TAG = '<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="window.__threeFailed=1"></script>';
+const THREE_TAG = '<script defer src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="window.__threeFailed=1"></script>';
 const GUARD = "if(typeof THREE==='undefined'){ threeBlock(); return; }";
 
 function closingBrace(source, openAt) {
@@ -34,7 +34,7 @@ function extractFunction(source, name) {
 }
 
 function assertSource(source) {
-  assert.ok(source.includes(THREE_TAG), "the blocking CDN tag records its own failure");
+  assert.ok(source.includes(THREE_TAG), "the deferred CDN tag records its own failure");
   const open = source.indexOf(`(function(){\n${GUARD}`);
   assert.ok(open >= 0, "the guard is literally the first statement of the game IIFE");
   const firstThree = source.indexOf("new THREE.", open);
