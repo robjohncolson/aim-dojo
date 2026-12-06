@@ -6819,15 +6819,38 @@
 
 
 
-
-
-
-
-
-
-
-
-
+function senseiLoad(){
+  // A VALIDATOR, not a parser (the wave-3 storage discipline): anything that is not exactly this build's envelope —
+  // one of the three bin names, one of the two directions, a sample count that is a real count (a finite integer, at
+  // least 1), and a stamp inside the freshness window — is no memory at all, silently. EVERY field is checked even
+  // though only bin and dir are returned: a record whose n is a fraction, zero, negative, NaN, Infinity or not a
+  // number at all was not written by this build, and a half-trusted record is worse than none. n and day both go
+  // through senseiNum (1.2), which is a TYPE test before it is a value test — the same strictness for every numeric
+  // field in the envelope. Storage can be hand-edited, quota-blocked, or another origin's; none of that may reach the game.
+  let raw=null; try{ raw=localStorage.getItem(SENSEI_KEY); }catch(e){ return null; }
+  if(!raw) return null;
+  let o=null; try{ o=JSON.parse(raw); }catch(e){ return null; }
+  if(!o || typeof o!=='object' || Array.isArray(o) || o.v!==1) return null;   // an array, a number, a string, a future v:2 — every one of them is "no memory"
+  const bin=SENSEI_BINS.indexOf(o.bin), dir=SENSEI_DIRS.indexOf(o.dir);
+  if(bin<0 || dir<0) return null;                                            // the whitelists ARE the grammar: nothing else can name a bin or a direction
+  const n=senseiNum(o.n);
+  if(n==null || Math.floor(n)!==n || n<1) return null;                       // n is a COUNT of arrivals: senseiSave only ever writes cnt[bin], which senseiDiagnose reached through minSamples ≥ 1. Anything else — 0, 2.5, -3, null, [], true, "x", Infinity — is not this build's envelope, and the whole record goes with it
+  const day=senseiNum(o.day), now=Date.now(), hrs=Math.max(0,+CFG.sensei.freshHours||0);
+  if(day==null || Math.floor(day)!==day || day<=0 || day>now+3600000) return null;   // the SAME strictness for the stamp: senseiSave writes Date.now(), an integer count of ms. And a stamp from the future is a clock that moved, not an observation — forgotten rather than trusted forever
+  if((now-day)/3600000>=hrs) return null;                                    // expired: no drill, and no cooldown either, so a player back after a week hears an observation again
+  return {bin:bin, dir:dir};
+}
+function senseiSave(d){
+  _senseiPrev={bin:d.bin, dir:d.dir};   // in memory FIRST: a blocked quota must still stop this same run from repeating itself
+  try{ localStorage.setItem(SENSEI_KEY, JSON.stringify({v:1, day:Date.now(), bin:SENSEI_BINS[d.bin], dir:SENSEI_DIRS[d.dir], n:d.n|0})); }catch(e){}   // day = the local ms stamp the night was read at, because freshness is measured in HOURS and a bare date key cannot answer that
+}
+function senseiArm(){
+  // Called once per run from resetSession: read the memory, decide whether this night drills, and nothing else.
+  senseiReset();
+  if(!CFG.sensei.on || trainMode) return;   // raw boolean first, post-graduation only — and with the parcel off storage is not even opened
+  const r=senseiLoad(); if(!r) return;
+  _senseiPrev={bin:r.bin, dir:r.dir}; _senseiWeak=r.bin;
+}
 function senseiWeightLive(){ return _senseiWeak>=0 && _tideCycle>=0 && _tideCycle<(CFG.sensei.weightSwells|0); }   // the OPENING swells only, counted by the tide's own cycle latch (no second clock). With TIDES off _tideCycle rests at -1 forever: there are no swells to ride, so the drill simply never applies
 function senseiPickK(u, okK){
   // The bias, and the whole of it: the SAME uniform number the unweighted pick used, walked across a weighted CDF
@@ -8450,7 +8473,7 @@ function updateStarTethers(){
 const hudCanvas=gid('wasdHud'), hudCtx=hudCanvas&&hudCanvas.getContext('2d'), wasdGlyphEl=gid('wasdGlyph');
 const WASD_COL=['#43d9ff','#74e84a','#ffd36b','#ff5a7a'], WASD_HEX=[0x43d9ff,0x74e84a,0xffd36b,0xff5a7a];   // key→color: W cyan, A green, S gold, D pink (WASD_HEX = int form for setHex on the hot path, no per-frame regex alloc)
 const WASD_COL_GHOST=WASD_COL.map(c=>c+'73');   // DE-COERCION (parcel R): the same four colors at alpha 0x73 (0.45) — an in-between (bonus) note is drawn as a GHOST of its key, so the eye reads "optional" with no new text and no new glyph. Precomputed once (setStyle caches, so the letter costs nothing per frame).
-const HUD_CSS=560, HUD_BOX=300, HUD_DPR=LOW?1:Math.min(DEVICE_DPR,2), HUD_K=HUD_DPR*HUD_BOX/HUD_CSS;   // HUD_CSS = the ring's LOGICAL drawing space (every radius/offset below is in these units); HUD_BOX = the element's real CSS box (#wasdHud is 300×300 — keep in step with the stylesheet); backing store = box × dpr and the ctx is scaled by HUD_K in drawWasdLane, so all draw math stays in the 560 space (LOW: dpr 1 quarters the ring raster). Was 560×dpr into a 300 px box: 3.5× the pixels cleared, rasterised and composited every running frame, only for the compositor to downscale them
+const HUD_CSS=560, HUD_BOX=300, HUD_DPR=(LOW||DEVICE_BUDGET.constrained||N64_TIER)?1:Math.min(DEVICE_DPR,2), HUD_K=HUD_DPR*HUD_BOX/HUD_CSS;   // HUD_CSS = the ring's LOGICAL drawing space (every radius/offset below is in these units); HUD_BOX = the element's real CSS box (#wasdHud is 300×300 — keep in step with the stylesheet); backing store = box × dpr and the ctx is scaled by HUD_K in drawWasdLane, so all draw math stays in the 560 space (LOW: dpr 1 quarters the ring raster). Was 560×dpr into a 300 px box: 3.5× the pixels cleared, rasterised and composited every running frame, only for the compositor to downscale them
 if(hudCanvas){ hudCanvas.width=Math.round(HUD_BOX*HUD_DPR); hudCanvas.height=Math.round(HUD_BOX*HUD_DPR); }
 const GLYPH_GLOW_STEPS=12;   // THE CROSSHAIR'S PULSATING GLOW (parcel W), quantised so the hot path can never allocate: the envelope sweeps 0→1→0 once per beat, so 24 step changes a beat = 8.0 style writes/s at the 20 bpm floor and 24.0 at the sixty cap, each one a cached setStyle that no-ops when the string has not changed. 12 steps puts the quantisation at 0.0375 of the envelope — under a twelfth of the pulse, which is well below what an eye reads on a bloom
 const GLYPH_GLOW=(()=>{
@@ -9260,68 +9283,5 @@ function ghostMailRender(r){
     if(reduceMotion && b>=first && b<=last) b=ghostMailNearestDoor(b,first,last);
     return {b:b,lane:row.lane,sig:row.sig};
   }));
-}
-function ghostMailNearestDoor(b,first,last){
-  if(first===undefined) first=(_ghostDoorOrigin+1)*ML_ARCH_EVERY;
-  if(last===undefined) last=Infinity;
-  for(let step=0;step<=ML_ARCH_N;step++){
-    const ahead=b+step*ML_ARCH_EVERY, behind=b-step*ML_ARCH_EVERY;
-    if(ahead<=last && ghostMailWallKind(ahead)<1.5) return ahead;
-    if(behind>=first && ghostMailWallKind(behind)<1.5) return behind;
-  }
-  return b;
-}
-function ghostMailAdvance(r,t){
-  if(!GH_CHALK || !GH_SHARE || !_ghostMailState || !Number.isFinite(r)) return;
-  const m=_ghostMailState; if(t===undefined) t=ghostRoadTime();
-  if(!Number.isFinite(t) || t<m.t) return;
-  const bar=Math.floor(r/ML_ARCH_EVERY); let changed=false;
-  if(!m.ready || m.pending.length){
-    const clock=m.clock, last=clock[clock.length-1];
-    if(t===last[0]) last[1]=r;
-    else{
-      if(clock.length>=256){ let n=1; for(let i=2;i<clock.length-1;i+=2) clock[n++]=clock[i]; clock[n++]=last; clock.length=n; }
-      clock.push([t,r]);
-    }
-    while(m.pending.length && m.pending[0][0]<=t){
-      const row=m.pending.shift(), beat=ghostMailBeatAt(clock,row[0]);
-      const b=Math.max((_ghostDoorOrigin+1)*ML_ARCH_EVERY,(Math.floor(beat/ML_ARCH_EVERY)+1)*ML_ARCH_EVERY);
-      m.assigned.push({b:reduceMotion?b:ghostMailNearestDoor(b),lane:row[1],sig:row[2]}); changed=true;   // nearest real door, ties forward; the still road defers this choice to its pinned physical stations
-    }
-    if(m.ready){ clock[0]=[t,r]; clock.length=1; }
-  }
-  m.t=t; m.r=r;
-  if(changed || (bar!==m.bar && m.assigned.length)) ghostMailRender(r);
-  m.bar=bar;
-}
-function ghostMailArrive(rows){
-  if(!GH_CHALK || !GH_SHARE || !_ghostMailState) return;
-  const m=_ghostMailState;
-  if(m.ready) return;
-  m.ready=true; m.pending=rows.map(row=>row.slice()).sort((a,b)=>a[0]-b[0]);
-  ghostMailAdvance(m.r,m.t);
-  m.clock[0]=[m.t,m.r]; m.clock.length=1;
-}
-function ghostOwnLoad(){
-  _ghostOwn=null; _ghostLocalMailCount=0; _ghostLocalMailSpoken=false;
-  if(!GH_RECORD) return null;
-  let raw=''; try{ raw=localStorage.getItem(GH_STORE_KEY)||''; }catch(e){ return null; }
-  if(!raw || raw.length>GH_MAX_BYTES) return null;
-  try{
-    const value=JSON.parse(raw), legacy=ghostArtifactValid(value);
-    if(legacy) return _ghostOwn=legacy;
-    const wrapper=ghostWrapperValid(value); if(!wrapper) return null;
-    _ghostLocalMailCount=wrapper.mail.length; return _ghostOwn=wrapper.ghost;
-  }catch(e){ return null; }
-}
-function ghostLocalMailLine(){
-  if(GH_SHARE && _ghostMailRows && _ghostMailRows.length>0) return ghostVisitorMailLine();
-  if(_ghostLocalMailSpoken || _ghostLocalMailCount<1) return '';
-  _ghostLocalMailSpoken=true;
-  return TF('ghostGiftMail','you reached back · {n} notes caught',{n:_ghostLocalMailCount});
-}
-function ghostMoonSigil(bucket){
-  if(!Number.isInteger(bucket) || bucket<0 || bucket>7) return '';
-  const at=bucket*GH_SIGIL_CODE_UNITS; return GH_MOON_SIGILS.slice(at,at+GH_SIGIL_CODE_UNITS);
 }
 })();

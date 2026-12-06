@@ -3986,15 +3986,38 @@
 
 
 
-
-
-
-
-
-
-
-
-
+function _lsnOrbBlocksSky(){   // true only if the aim ray pierces an Echo or its disc covers the reticle (never Listen "through" a sphere). The old combatPx near-miss clause is GONE (2026-07-26): star-bound spawns put Echoes ON the zodiac band, so near-miss priority made held-E selection nearly impossible — and held-E is already an explicit sky gesture, so only a truly covering orb should win. THE BLOCK IS THE SILHOUETTE (1.4): both pads are now skim margins, not authority — the test answers "is this Echo actually in front of the star", and the ONLY reason it is not a bare ray–sphere test is that an orb one pixel off the reticle should not be shot through.
+  // 1) ray–sphere (pad = a thin skim margin on the true radius)  2) projected disc + pxPad (0 by default, so the disc IS the drawn disc)
+  camera.getWorldDirection(_lsnDir2);
+  const halfFovY=0.5*(camera.fov||95)*Math.PI/180, tanHalf=Math.tan(halfFovY)||0.5;
+  const pad=CFG.skyListen.orbBlockPad!=null?CFG.skyListen.orbBlockPad:1.15;
+  const pxPad=CFG.skyListen.orbBlockPx!=null?CFG.skyListen.orbBlockPx:0;
+  for(const tg of targets){
+    if(!tg || tg.dead || !tg.mesh) continue;
+    _lsnP.copy(tg.mesh.position).sub(camera.position);
+    const along=_lsnP.dot(_lsnDir2); if(along<=0.05) continue;   // behind / on camera
+    const wr=Math.max(0.25, (tg.radius||0.45)*(tg.sc!=null?tg.sc:1))*pad;
+    const perpSq=_lsnP.lengthSq()-along*along;
+    if(perpSq<=wr*wr) return true;   // aim ray pierces (or skims) the orb volume
+    const scrR=(wr/along)/tanHalf*(viewH*0.5)+pxPad;
+    const scr=_lsnScreenPx(tg.mesh.position);
+    if(scr<scrR) return true;   // disc covers reticle (combatPx near-miss clause removed — see function comment)
+  }
+  return false;
+}
+function pickCelestial(){   // priority: transit body within bodyPx, else sign within signPx; dojo horizon-culls, temple investigates the full sphere. Caller already ensured no orb blocks.
+  const CL=CFG.skyListen; let best=null, bestD=CL.bodyPx;
+  const openSphere=templeActive;   // only temple investigation can select nocturnal bodies underfoot
+  for(const id in _lsnMeta.bodies){ const b=_lsnMeta.bodies[id]; if(!b.pos) continue;
+    _lsnW.copy(b.pos).applyQuaternion(skySphere.quaternion); if(!openSphere && _lsnW.y<HZ_HI) continue;
+    const d=_lsnScreenPx(_lsnW); if(d<bestD){ bestD=d; best={kind:'body', id:id, meta:b, world:_lsnW.clone()}; } }
+  if(best) return best;
+  bestD=CL.signPx;
+  for(const id in _lsnMeta.signs){ const s=_lsnMeta.signs[id];
+    _lsnW.copy(s.pos).applyQuaternion(skySphere.quaternion); if(!openSphere && _lsnW.y<HZ_HI) continue;
+    const d=_lsnScreenPx(_lsnW); if(d<bestD){ bestD=d; best={kind:'sign', id:id, meta:s, world:_lsnW.clone()}; } }
+  return best;
+}
 function rebindSkySelection(selected){
   if(!selected||!_lsnMeta) return false;
   const meta=selected.kind==='body'?_lsnMeta.bodies[selected.id]:(selected.kind==='sign'?_lsnMeta.signs[selected.id]:null);
@@ -6795,37 +6818,5 @@ function senseiNum(v){
   if(typeof v!=='string') return null;
   const s=v.trim(); if(!SENSEI_INT_RE.test(s)) return null;
   const x=+s; return isFinite(x)?x:null;   // a 400-digit integer parses to Infinity, and Infinity is not a count
-}
-function senseiLoad(){
-  // A VALIDATOR, not a parser (the wave-3 storage discipline): anything that is not exactly this build's envelope —
-  // one of the three bin names, one of the two directions, a sample count that is a real count (a finite integer, at
-  // least 1), and a stamp inside the freshness window — is no memory at all, silently. EVERY field is checked even
-  // though only bin and dir are returned: a record whose n is a fraction, zero, negative, NaN, Infinity or not a
-  // number at all was not written by this build, and a half-trusted record is worse than none. n and day both go
-  // through senseiNum (1.2), which is a TYPE test before it is a value test — the same strictness for every numeric
-  // field in the envelope. Storage can be hand-edited, quota-blocked, or another origin's; none of that may reach the game.
-  let raw=null; try{ raw=localStorage.getItem(SENSEI_KEY); }catch(e){ return null; }
-  if(!raw) return null;
-  let o=null; try{ o=JSON.parse(raw); }catch(e){ return null; }
-  if(!o || typeof o!=='object' || Array.isArray(o) || o.v!==1) return null;   // an array, a number, a string, a future v:2 — every one of them is "no memory"
-  const bin=SENSEI_BINS.indexOf(o.bin), dir=SENSEI_DIRS.indexOf(o.dir);
-  if(bin<0 || dir<0) return null;                                            // the whitelists ARE the grammar: nothing else can name a bin or a direction
-  const n=senseiNum(o.n);
-  if(n==null || Math.floor(n)!==n || n<1) return null;                       // n is a COUNT of arrivals: senseiSave only ever writes cnt[bin], which senseiDiagnose reached through minSamples ≥ 1. Anything else — 0, 2.5, -3, null, [], true, "x", Infinity — is not this build's envelope, and the whole record goes with it
-  const day=senseiNum(o.day), now=Date.now(), hrs=Math.max(0,+CFG.sensei.freshHours||0);
-  if(day==null || Math.floor(day)!==day || day<=0 || day>now+3600000) return null;   // the SAME strictness for the stamp: senseiSave writes Date.now(), an integer count of ms. And a stamp from the future is a clock that moved, not an observation — forgotten rather than trusted forever
-  if((now-day)/3600000>=hrs) return null;                                    // expired: no drill, and no cooldown either, so a player back after a week hears an observation again
-  return {bin:bin, dir:dir};
-}
-function senseiSave(d){
-  _senseiPrev={bin:d.bin, dir:d.dir};   // in memory FIRST: a blocked quota must still stop this same run from repeating itself
-  try{ localStorage.setItem(SENSEI_KEY, JSON.stringify({v:1, day:Date.now(), bin:SENSEI_BINS[d.bin], dir:SENSEI_DIRS[d.dir], n:d.n|0})); }catch(e){}   // day = the local ms stamp the night was read at, because freshness is measured in HOURS and a bare date key cannot answer that
-}
-function senseiArm(){
-  // Called once per run from resetSession: read the memory, decide whether this night drills, and nothing else.
-  senseiReset();
-  if(!CFG.sensei.on || trainMode) return;   // raw boolean first, post-graduation only — and with the parcel off storage is not even opened
-  const r=senseiLoad(); if(!r) return;
-  _senseiPrev={bin:r.bin, dir:r.dir}; _senseiWeak=r.bin;
 }
 })();

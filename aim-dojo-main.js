@@ -376,6 +376,7 @@ const _budgetPref=(()=>{ try{return localStorage.getItem('aimdojo.performance');
 const _framePref=(()=>{ try{return localStorage.getItem('aimdojo.renderFps');}catch(e){return null;} })();
 const DEVICE_BUDGET=DEVICE_BUDGET_API.resolve({search:location.search,preference:_budgetPref,framePreference:_framePref,mobile:MOBILE,weak:WEAK,cores:navigator.hardwareConcurrency,memory:navigator.deviceMemory,saveData:!!(navigator.connection&&navigator.connection.saveData)});
 const PIANO_PANNING=DEVICE_BUDGET.panningModel;
+const N64_TIER=DEVICE_BUDGET.lean||DEVICE_BUDGET.mode==='potato';   // Parcel 2A: quarter-res reflection and baked point glow. potato is added in Parcel 5; desktop auto stays on the full shaders.
 let renderFps=DEVICE_BUDGET.renderFps, renderFrameDue=true;
 const renderGate=DEVICE_BUDGET_API.createRenderGate(renderFps);
 /* ========================= SKY MODE (personal planetarium — SPEC_PERSONAL_PLANETARIUM.md, Parcel B) =========================
@@ -853,7 +854,7 @@ function makeGridGlowTex(){   // GLOW: one 2m grid cell — white core lines + p
     sh.uniforms.uBeatCol={value:new THREE.Color(0,0,0)}; sh.uniforms.uBeatAmt={value:0};   // WASD floor beat-tint (luminance-weighted so the light tiles take the colour)
     let head='uniform vec3 uBeatCol; uniform float uBeatAmt;\n';
     let tail=' gl_FragColor.rgb=mix(gl_FragColor.rgb, gl_FragColor.rgb*uBeatCol, uBeatAmt);\n';   // multiplicative beat-tint: bright tiles take the key hue (dark tiles stay dark) -> visible in daylight, not pastel
-    if(!LOW){
+    if(!LOW || N64_TIER){
       sh.uniforms.uMirN={value:18}; sh.uniforms.uMirF={value:140};
       sh.uniforms.uRefl={value:reflRT.texture}; sh.uniforms.uRes={value:new THREE.Vector2(2,2)};
       sh.vertexShader='varying float vMirD;\n'+sh.vertexShader.replace('#include <fog_vertex>','#include <fog_vertex>\n vMirD=-mvPosition.z;');
@@ -2308,6 +2309,25 @@ function roadArchFill(n0){
   if(ML_DUST_N>0) buildRoadDust();                                        // …and the sixteenth carrier riding the surface. Not built at all on LOW, with archOn:false-style silence: ML_DUST_N is 0 there and this line never runs
   if(ML_MERCY_INVERSE&&roadDust) roadDust.renderOrder=7;                  // the depth guard at 5.5 protects the nearer deck, the pane follows at 6, and additive dust at 7 stays normal-coloured; below-deck motes may fail against the accepted new deck depth
 })();
+function n64GlowTex(){
+  if(n64GlowTex.tex) return n64GlowTex.tex;
+  const c=document.createElement('canvas'); c.width=c.height=32; const g=c.getContext('2d');
+  const grd=g.createRadialGradient(16,16,1,16,16,16);
+  grd.addColorStop(0,'rgba(255,255,255,1)'); grd.addColorStop(0.28,'rgba(255,214,160,0.72)'); grd.addColorStop(1,'rgba(255,170,70,0)');
+  g.fillStyle=grd; g.fillRect(0,0,32,32);
+  const t=new THREE.CanvasTexture(c); t.magFilter=THREE.NearestFilter; t.minFilter=THREE.NearestFilter; t.generateMipmaps=false;
+  n64GlowTex.tex=t; return t;
+}
+function applyN64RoadLook(){
+  if(!N64_TIER) return;
+  const tex=n64GlowTex();
+  const cast=o=>{ if(o&&o.layers) o.layers.enable(1); };
+  cast(roadArch); cast(roadArchAccent); cast(roadWallAccent); cast(roadDust);
+  const pointFS='uniform sampler2D uSprite; varying float vA; void main(){ if(vA<=0.003) discard; vec4 s=texture2D(uSprite, gl_PointCoord); float a=s.a*vA; if(a<=0.003) discard; gl_FragColor=vec4(s.rgb*a,a); }';
+  if(roadWallAccentMat){ roadWallAccentMat.uniforms.uSprite={value:tex}; roadWallAccentMat.fragmentShader=pointFS; roadWallAccentMat.needsUpdate=true; }
+  if(roadDustMat){ roadDustMat.uniforms.uSprite={value:tex}; roadDustMat.fragmentShader='uniform sampler2D uSprite; uniform vec3 uCol; varying float vA; void main(){ vec4 s=texture2D(uSprite, gl_PointCoord); float a=s.a*vA; if(a<=0.004) discard; gl_FragColor=vec4(uCol*a,a); }'; roadDustMat.needsUpdate=true; }
+}
+applyN64RoadLook();
 function roadHideOldFloor(){
   // THE ROAD SUBSUMES THE OLD FLOOR: two floors on screen is two clocks. The checker, the night lattice and its halo go
   // invisible (never deleted — the kill-switch restores them, and updateSky rewrites all three every tick, so this is a
@@ -2644,10 +2664,11 @@ const mirrorCam=new THREE.PerspectiveCamera(); mirrorCam.matrixAutoUpdate=false;
 const REFL_M=new THREE.Matrix4().makeScale(1,-1,1);          // reflect about the floor plane y=0
 const REFL_FLIP_X=new THREE.Matrix4().makeScale(-1,1,1);      // …and reverse the mirror camera's LOCAL x so its frame is a proper rotation again (det (−1)·(−1)=+1). A det<0 camera flips every triangle's screen winding, and r128 only compensates winding per OBJECT (frontFaceCW = object.matrixWorld.determinant()<0), so the BackSide skyDome/milkyShell were culled out of the mirror entirely — the floor reflected the flat scene.background instead of the dome (verified: RT pixel stats identical to dome.visible=false). Rigid camera + the x-flipped RT sample in the floor shader (index.html:1539) = the same planar mirror, with culling correct.
 const REFL_SCALE = MOBILE ? 0.22 : 0.28, REFL_INTERVAL = MOBILE ? 1/6 : 1/8, REFL_IDLE_INTERVAL = 1/3;
-let reflResDirty=true, lastReflT=-999, reflectionPending=false;
+let reflResDirty=true, lastReflT=-999, reflectionPending=false, n64ReflFlip=false;
 function sizeRefl(){
   const pr=renderer.getPixelRatio();
-  reflRT.setSize(Math.max(2,Math.round(viewW*pr*REFL_SCALE)), Math.max(2,Math.round(viewH*pr*REFL_SCALE)));
+  const scale=N64_TIER?0.25:REFL_SCALE;
+  reflRT.setSize(Math.max(2,Math.round(viewW*pr*scale)), Math.max(2,Math.round(viewH*pr*scale)));
   reflResDirty=true; lastReflT=-999;   // setSize disposes the RT's texture → it reads black until the next mirror pass; -999 makes renderReflection re-render on the very next sky tick instead of up to 125 ms (idle: 333 ms) later, so an adaptive-DPR step or a resize can't blink the far floor's reflection
 }
 sizeRefl();
@@ -2669,14 +2690,16 @@ function syncReflUniformSize(){
 function renderReflection(){
   if(!renderFrameDue){ reflectionPending=true; return; }
   reflectionPending=false;   // sky updates can fall between draws on high-refresh screens
-  if(LOW) return;   // LOW: skip the entire second scene render (the mirror sky) — the biggest single GPU saving; uMirN=1e6 above makes the floor ignore the (unrendered) reflection RT and just fade to fog
-  if(skyT-lastReflT<(state.running?REFL_INTERVAL:REFL_IDLE_INTERVAL)) return;
+  if(LOW && !N64_TIER) return;   // LOW still skips the mirror. The N64 tier keeps it: quarter-res, every other frame, layer 1 only.
+  if(N64_TIER){ n64ReflFlip=!n64ReflFlip; if(!n64ReflFlip) return; }
+  else if(skyT-lastReflT<(state.running?REFL_INTERVAL:REFL_IDLE_INTERVAL)) return;
   lastReflT=skyT;
   camera.updateMatrixWorld();
   mirrorCam.projectionMatrix.copy(camera.projectionMatrix);
   mirrorCam.matrixWorld.multiplyMatrices(REFL_M, camera.matrixWorld).multiply(REFL_FLIP_X); mirrorCam.matrixWorldNeedsUpdate=false;   // S·M·Fx: mirrored eye + mirrored view, local x reversed → det +1 (winding stays right; the floor shader un-flips x when it samples)
   mirrorCam.matrixWorldInverse.copy(mirrorCam.matrixWorld).invert();
   mirrorCam.layers.set(1);
+  if(N64_TIER){ for(let i=0;i<targets.length;i++){ const tg=targets[i]; if(!tg) continue; if(tg.mesh&&tg.mesh.layers) tg.mesh.layers.enable(1); if(tg.shell&&tg.shell.layers) tg.shell.layers.enable(1); } }
   const prev=renderer.getRenderTarget();
   renderer.setRenderTarget(reflRT); renderer.render(scene, mirrorCam); renderer.setRenderTarget(prev);
 }
@@ -8450,7 +8473,7 @@ function updateStarTethers(){
 const hudCanvas=gid('wasdHud'), hudCtx=hudCanvas&&hudCanvas.getContext('2d'), wasdGlyphEl=gid('wasdGlyph');
 const WASD_COL=['#43d9ff','#74e84a','#ffd36b','#ff5a7a'], WASD_HEX=[0x43d9ff,0x74e84a,0xffd36b,0xff5a7a];   // key→color: W cyan, A green, S gold, D pink (WASD_HEX = int form for setHex on the hot path, no per-frame regex alloc)
 const WASD_COL_GHOST=WASD_COL.map(c=>c+'73');   // DE-COERCION (parcel R): the same four colors at alpha 0x73 (0.45) — an in-between (bonus) note is drawn as a GHOST of its key, so the eye reads "optional" with no new text and no new glyph. Precomputed once (setStyle caches, so the letter costs nothing per frame).
-const HUD_CSS=560, HUD_BOX=300, HUD_DPR=LOW?1:Math.min(DEVICE_DPR,2), HUD_K=HUD_DPR*HUD_BOX/HUD_CSS;   // HUD_CSS = the ring's LOGICAL drawing space (every radius/offset below is in these units); HUD_BOX = the element's real CSS box (#wasdHud is 300×300 — keep in step with the stylesheet); backing store = box × dpr and the ctx is scaled by HUD_K in drawWasdLane, so all draw math stays in the 560 space (LOW: dpr 1 quarters the ring raster). Was 560×dpr into a 300 px box: 3.5× the pixels cleared, rasterised and composited every running frame, only for the compositor to downscale them
+const HUD_CSS=560, HUD_BOX=300, HUD_DPR=(LOW||DEVICE_BUDGET.constrained||N64_TIER)?1:Math.min(DEVICE_DPR,2), HUD_K=HUD_DPR*HUD_BOX/HUD_CSS;   // HUD_CSS = the ring's LOGICAL drawing space (every radius/offset below is in these units); HUD_BOX = the element's real CSS box (#wasdHud is 300×300 — keep in step with the stylesheet); backing store = box × dpr and the ctx is scaled by HUD_K in drawWasdLane, so all draw math stays in the 560 space (LOW: dpr 1 quarters the ring raster). Was 560×dpr into a 300 px box: 3.5× the pixels cleared, rasterised and composited every running frame, only for the compositor to downscale them
 if(hudCanvas){ hudCanvas.width=Math.round(HUD_BOX*HUD_DPR); hudCanvas.height=Math.round(HUD_BOX*HUD_DPR); }
 const GLYPH_GLOW_STEPS=12;   // THE CROSSHAIR'S PULSATING GLOW (parcel W), quantised so the hot path can never allocate: the envelope sweeps 0→1→0 once per beat, so 24 step changes a beat = 8.0 style writes/s at the 20 bpm floor and 24.0 at the sixty cap, each one a cached setStyle that no-ops when the string has not changed. 12 steps puts the quantisation at 0.0375 of the envelope — under a twelfth of the pulse, which is well below what an eye reads on a bloom
 const GLYPH_GLOW=(()=>{
